@@ -364,12 +364,22 @@ lives. Three operations exist only here — there is no other way to reach them.
 
 | Target | Menu |
 |---|---|
-| **Arrow** | Suggest unhappy paths · **Wrap in** ▸ · Add reply · Duplicate · **Reverse direction** · Move earlier/later · **Record a state after** ▸ · Arrow style ▸ · Contract ▸ · Play from here · Copy DSL line · Delete |
-| **State line** | Show in States · Move earlier/later · Delete |
-| **Participant lane / architecture node** | Change kind ▸ (grouped, ticked) · Add message to ▸ · Move left/right · Reveal in sequence · Delete (says how many messages go with it) |
-| **Block** | **Add else branch** · Change type ▸ · Mark as (unhappy) · Walk *branch* during playback · Move earlier/later · Unwrap · Delete with contents |
-| **Architecture edge** | The messages the link stands for, each selectable · Suggest unhappy paths on ▸ · Reveal in sequence |
+| **Arrow** (canvas, or an operation in the Data view) | Inspect · Suggest unhappy paths · **Wrap in** ▸ · Add reply · Duplicate · **Reverse direction** · Move earlier/later · **Record a state after** ▸ · Arrow style ▸ · Contract ▸ · Play from here · Copy DSL line · Delete |
+| **State line** (canvas, or anything in the States view) | Inspect · Show in States · Select its step · Move earlier/later · Copy DSL line · Delete |
+| **Data line** (canvas, or a Data view cell) | Inspect · Show in Data · Select its step · **Operations** create / read / update / delete (the last one off removes the line) · Move earlier/later · Copy DSL line · Delete |
+| **Table** (Schema node, or a Data view column) | Inspect · Show in Schema · Show access in Data (counts its lines) · Select first data line · Copy table name · Release a parked node |
+| **Participant lane / architecture node** | Inspect · Change kind ▸ (grouped, ticked) · Add message to ▸ · Move left/right · Reveal in sequence · Delete (says how many messages go with it) |
+| **Block** | Inspect · **Add else branch** · Change type ▸ · Mark as (unhappy) · Walk *branch* during playback · Move earlier/later · Unwrap · Delete with contents |
+| **Architecture edge** | Inspect · The messages the link stands for, each selectable · Suggest unhappy paths on ▸ · Reveal in sequence |
 | **Empty canvas** | Add participant ▸ (by kind) · Layout direction ▸ (architecture) · Fit / Actual size / Zoom |
+| **Tab** | Close · Close others · Close to the right · Split right / down · Reveal in explorer · Copy file name · Open / bring forward / close the Inspector · Reset layout |
+| **Explorer file** | Open (or Go to tab) · Open to the side · Close tab · Copy file name |
+| **Explorer project** | Expand / collapse · Switch to this project · Open every file · Close its tabs · Copy project name |
+| **Explorer empty space** | Expand all · Collapse all · Close explorer |
+
+**Inspect** selects the thing and brings the Inspector forward, opening it if it
+is closed — the Inspector is a tool rather than a file, so it is the one panel a
+menu may open.
 
 Right-clicking also selects, so the inspector and the editor line follow along.
 Arrow keys move through a menu, <kbd>→</kbd> opens a submenu, <kbd>esc</kbd>
@@ -498,7 +508,8 @@ Every slot in the dock has a tab strip, VS Code style, even when it holds a
 single pane. A tab shows the file name; its `×` (or a middle-click) closes it,
 and the explorer row's `×` does the same. A closed view is reopened from the
 explorer where it was. The explorer has its own `×` and leaves a rail on the
-left to bring it back. The **View** menu toggles the Inspector, the explorer
+left to bring it back, and the Inspector leaves one on the right. The **View**
+menu toggles the Inspector, the explorer
 and the minimap, and **Reset layout** restores the defaults.
 
 As a pane narrows its head sheds its tools, least useful first — the layout

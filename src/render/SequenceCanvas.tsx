@@ -373,7 +373,7 @@ export function SequenceCanvas({
               onSelect={select}
               onMenu={(e, noteId) => {
                 select({ type: 'note', id: noteId })
-                ctx.open(e, noteMenu(deps, noteId))
+                ctx.open(e, noteMenu(deps, noteId, { here: 'sequence' }))
               }}
             />
 

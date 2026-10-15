@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { computeLayout, paneIds, usePanels, type SlotId } from '../state/panels'
+import {
+  computeLayout,
+  findPane,
+  isBackgroundTab,
+  paneIds,
+  usePanels,
+  type SlotId,
+} from '../state/panels'
 import { dropTargetAt, type DropTarget, type LeafBox } from '../state/dockTree'
+import { TOOL_IDS } from '../state/docId'
 import { mergeRenderOrder } from '../state/renderOrder'
+import { ContextMenu } from './ContextMenu'
 import { Splitter } from './Splitter'
+import { useContextMenu } from './useContextMenu'
+import { stripMenu, tabMenu, type ToolState, type WorkspaceActions } from './workspaceMenus'
 
 /** How far a press must travel before it becomes a drag, not a click. */
 const DRAG_THRESHOLD = 4
@@ -32,11 +43,13 @@ const DRAG_THRESHOLD = 4
 export function DockView({
   renderPane,
   labelOf,
+  onToast,
 }: {
   /** What goes in a slot. Called for each open slot, by id. */
   renderPane: (id: SlotId) => ReactNode
   /** What its tab says — a file name for a document, a name for a tool. */
   labelOf: (id: SlotId) => string
+  onToast: (message: string) => void
 }) {
   const root = usePanels((s) => s.root)
   const resize = usePanels((s) => s.resizeSplit)
@@ -44,6 +57,7 @@ export function DockView({
   const hide = usePanels((s) => s.hide)
 
   const dock = usePanels((s) => s.dockPane)
+  const ctx = useContextMenu()
 
   const host = useRef<HTMLDivElement | null>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
@@ -158,6 +172,40 @@ export function DockView({
     [dock],
   )
 
+  /**
+   * What the tab menus do, read from the store at the moment they run — a menu
+   * can outlive the render that opened it, and "Close others" closes several
+   * tabs one after another, each against the tree the last one left.
+   */
+  const actions: WorkspaceActions = {
+    close: (id) => usePanels.getState().hide(id),
+    split: (id, zone) => {
+      const panels = usePanels.getState()
+      const home = findPane(panels.root, id)
+      if (home) panels.dockPane(id, home.path, zone)
+    },
+    reach: (id) => usePanels.getState().reach(id),
+    revealInExplorer: (id) => {
+      const panels = usePanels.getState()
+      if (!panels.explorerOpen) panels.toggleExplorer()
+      panels.reveal(id)
+    },
+    copy: (text, what) =>
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => onToast(`Copied ${what}`))
+        .catch(() => onToast('The browser blocked clipboard access.')),
+    resetLayout: () => usePanels.getState().resetLayout(),
+  }
+
+  const toolStates = (): Record<string, ToolState> =>
+    Object.fromEntries(
+      TOOL_IDS.map((id) => [
+        id,
+        !open.has(id) ? 'closed' : isBackgroundTab(root, id) ? 'behind' : 'showing',
+      ]),
+    )
+
   return (
     <div className="dock" ref={host}>
       {layout.leaves.map((box) => (
@@ -166,6 +214,8 @@ export function DockView({
           className="dock-tabs"
           role="tablist"
           style={{ left: box.rect.x, top: box.rect.y, width: box.rect.w }}
+          // A tab's own handler stops this; what reaches here is empty strip.
+          onContextMenu={(e) => ctx.open(e, stripMenu(actions, toolStates()))}
         >
           {/* Every slot has a strip, VS Code style, so a lone pane is closed
               and dragged from the same place as a tabbed one. Each tab carries
@@ -188,6 +238,19 @@ export function DockView({
                 // Middle-click closes, as an editor tab does.
                 onAuxClick={(e) => {
                   if (e.button === 1 && !onlyPane) hide(pane)
+                }}
+                onContextMenu={(e) => {
+                  e.stopPropagation()
+                  ctx.open(
+                    e,
+                    tabMenu(actions, {
+                      pane,
+                      label: labelOf(pane),
+                      slot: box.panes,
+                      onlyPane,
+                      tools: toolStates(),
+                    }),
+                  )
                 }}
               >
                 {labelOf(pane)}
@@ -250,6 +313,8 @@ export function DockView({
           style={{ left: s.rect.x, top: s.rect.y, width: s.rect.w, height: s.rect.h }}
         />
       ))}
+
+      {ctx.menu && <ContextMenu menu={ctx.menu} onClose={ctx.close} />}
     </div>
   )
 }

@@ -257,7 +257,7 @@ export function ArchitectureCanvas({
             onSelect={() => select({ type: 'edge', id: e.id })}
             onMenu={(event) => {
               select({ type: 'edge', id: e.id })
-              ctx.open(event, archEdgeMenu(menuDeps, e.edge.from, e.edge.to))
+              ctx.open(event, archEdgeMenu(menuDeps, e.edge.from, e.edge.to, e.id))
             }}
           />
         ))}

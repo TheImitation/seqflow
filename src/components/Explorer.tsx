@@ -1,8 +1,17 @@
 import { useMemo } from 'react'
 import { buildExplorerTree, type ExplorerRow } from '../state/explorerTree'
-import { paneIds, usePanels } from '../state/panels'
+import { docIdsOf } from '../state/docId'
+import { findPane, paneIds, usePanels } from '../state/panels'
 import { switchToProject } from '../state/switchProject'
 import { useStore } from '../state/store'
+import { ContextMenu } from './ContextMenu'
+import { useContextMenu } from './useContextMenu'
+import {
+  explorerMenu,
+  fileMenu,
+  projectRowMenu,
+  type ExplorerActions,
+} from './workspaceMenus'
 
 /**
  * The file explorer: every project, and the four views each one has.
@@ -46,18 +55,81 @@ export function Explorer({ onToast }: { onToast: (message: string) => void }) {
     [projects, root, activeId, expanded, projectId, text, savedText],
   )
 
+  const ctx = useContextMenu()
+
   /** Open a file, switching project first when it belongs to another one. */
-  const openFile = async (row: ExplorerRow) => {
-    if (!row.docId) return
-    if (row.projectId !== projectId) {
-      const opened = await switchToProject(row.projectId)
+  const openDocIn = async (docId: string, inProject: string) => {
+    // Read live rather than from this render: "Open every file" opens several
+    // in a row, and the first may have switched project under the rest.
+    if (inProject !== useStore.getState().projectId) {
+      const opened = await switchToProject(inProject)
       if (!opened) {
         onToast('That project could not be read.')
         return
       }
       onToast(`Opened “${opened.name}”`)
     }
-    usePanels.getState().reveal(row.docId)
+    usePanels.getState().reveal(docId)
+  }
+
+  const openFile = async (row: ExplorerRow) => {
+    if (row.docId) await openDocIn(row.docId, row.projectId)
+  }
+
+  const actions: ExplorerActions = {
+    open: openDocIn,
+    close: (id) => usePanels.getState().hide(id),
+    split: (id, zone) => {
+      const panels = usePanels.getState()
+      const home = findPane(panels.root, id)
+      if (home) panels.dockPane(id, home.path, zone)
+    },
+    copy: (value, what) =>
+      void navigator.clipboard
+        .writeText(value)
+        .then(() => onToast(`Copied ${what}`))
+        .catch(() => onToast('The browser blocked clipboard access.')),
+    toggleProject,
+    setAllExpanded: (all) =>
+      usePanels.getState().setExpanded(all ? projects.map((p) => p.id) : []),
+    switchTo: async (id) => {
+      const opened = await switchToProject(id)
+      onToast(opened ? `Opened “${opened.name}”` : 'That project could not be read.')
+    },
+    closeExplorer: toggleExplorer,
+  }
+
+  const openIds = paneIds(root)
+  const onlyPane = openIds.length === 1
+
+  const rowMenu = (e: React.MouseEvent, row: ExplorerRow) => {
+    e.stopPropagation()
+    if (row.kind === 'project') {
+      const docIds = docIdsOf(row.projectId)
+      ctx.open(
+        e,
+        projectRowMenu(actions, {
+          projectId: row.projectId,
+          name: row.projectName,
+          expanded: row.expanded,
+          current: row.projectId === projectId,
+          docIds,
+          openIds: docIds.filter((id) => openIds.includes(id)),
+          onlyPanes: onlyPane,
+        }),
+      )
+    } else if (row.docId) {
+      ctx.open(
+        e,
+        fileMenu(actions, {
+          docId: row.docId,
+          projectId: row.projectId,
+          label: row.label,
+          open: row.open,
+          onlyPane,
+        }),
+      )
+    }
   }
 
   return (
@@ -81,7 +153,7 @@ export function Explorer({ onToast }: { onToast: (message: string) => void }) {
         </button>
       </div>
 
-      <div className="pane-body">
+      <div className="pane-body" onContextMenu={(e) => ctx.open(e, explorerMenu(actions))}>
         {rows.length === 0 ? (
           <p className="explorer-empty">No projects yet.</p>
         ) : (
@@ -95,6 +167,7 @@ export function Explorer({ onToast }: { onToast: (message: string) => void }) {
                   aria-expanded={row.expanded}
                   aria-level={1}
                   onClick={() => toggleProject(row.projectId)}
+                  onContextMenu={(e) => rowMenu(e, row)}
                   title={row.projectName}
                 >
                   <span className="twisty">{row.expanded ? '▾' : '▸'}</span>
@@ -109,17 +182,31 @@ export function Explorer({ onToast }: { onToast: (message: string) => void }) {
                   )}
                 </button>
               ) : (
-                <FileRow key={row.key} row={row} onOpen={() => void openFile(row)} />
+                <FileRow
+                  key={row.key}
+                  row={row}
+                  onOpen={() => void openFile(row)}
+                  onMenu={(e) => rowMenu(e, row)}
+                />
               ),
             )}
           </div>
         )}
       </div>
+      {ctx.menu && <ContextMenu menu={ctx.menu} onClose={ctx.close} />}
     </section>
   )
 }
 
-function FileRow({ row, onOpen }: { row: ExplorerRow; onOpen: () => void }) {
+function FileRow({
+  row,
+  onOpen,
+  onMenu,
+}: {
+  row: ExplorerRow
+  onOpen: () => void
+  onMenu: (e: React.MouseEvent) => void
+}) {
   const hide = usePanels((s) => s.hide)
   const onlyPane = usePanels((s) => paneIds(s.root).length === 1)
 
@@ -142,6 +229,7 @@ function FileRow({ row, onOpen }: { row: ExplorerRow; onOpen: () => void }) {
       role="treeitem"
       aria-level={2}
       aria-selected={row.active}
+      onContextMenu={onMenu}
     >
       <button className="explorer-open" onClick={onOpen} title={title}>
         <span className="explorer-label">{row.label}</span>

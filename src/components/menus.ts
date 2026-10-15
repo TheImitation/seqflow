@@ -3,6 +3,7 @@ import {
   CRUD_OPS,
   KIND_GROUPS,
   type Block,
+  type CrudOp,
   type Message,
   type MessageStyle,
   type ParticipantKind,
@@ -25,8 +26,8 @@ import {
   type WrapResult,
 } from '../dsl/edit'
 import { trailingAnnotations } from '../dsl/crud'
-import { messageLine } from '../dsl/serializer'
-import { stateAfter, stateChangeTo, stateTargets, trailingStates } from '../dsl/states'
+import { messageLine, noteLine } from '../dsl/serializer'
+import { shortStep, stateAfter, stateChangeTo, stateTargets, trailingStates } from '../dsl/states'
 import { buildTree, siblingRun, type SiblingRun } from '../dsl/tree'
 import { draftContract } from '../contracts/contractStore'
 import { KIND_LABEL } from '../render/aws-icons/labels'
@@ -55,6 +56,17 @@ export interface MenuDeps {
    * it did. Never opens or closes one — views open from the explorer only.
    */
   revealView: (view: ViewKind) => boolean
+  /**
+   * Select something and bring the inspector forward to show it — opening the
+   * inspector if it is closed. Unlike a view, a tool may be opened from here:
+   * it is not a file, so the explorer cannot be its way in.
+   */
+  inspect: (selection: Selection) => void
+}
+
+/** The first row of every entity menu: look at this in the inspector. */
+function inspectItem(deps: MenuDeps, selection: Selection) {
+  return { id: 'inspect', label: 'Inspect', onSelect: () => deps.inspect(selection) }
 }
 
 const STYLES: { value: MessageStyle; label: string; arrow: string }[] = [
@@ -78,6 +90,7 @@ export function arrowMenu(deps: MenuDeps, message: Message): MenuSection[] {
   return [
     {
       items: [
+        inspectItem(deps, { type: 'message', id: message.id }),
         {
           id: 'suggest',
           label: 'Suggest unhappy paths…',
@@ -342,6 +355,28 @@ function recordDataItem(deps: MenuDeps, message: Message) {
 }
 
 /**
+ * Turn one operation on or off on an existing `Data` line, from the line's own
+ * menu. The same rule as the toggle in `recordDataItem`: the last one off
+ * removes the line.
+ */
+function toggleDataOp(deps: MenuDeps, noteId: string, op: CrudOp): void {
+  const note = deps.doc.notes.find((n) => n.id === noteId)
+  if (!note?.data) return
+  const next = new Set(note.data.ops)
+  if (next.has(op)) next.delete(op)
+  else next.add(op)
+  deps.mutate(
+    (d) => {
+      const n = d.notes.find((x) => x.id === noteId)
+      if (!n?.data) return
+      if (!next.size) removeNote(d, n.id)
+      else n.data = { table: n.data.table, ops: CRUD_OPS.filter((x) => next.has(x)) }
+    },
+    () => deps.select(next.size ? { type: 'note', id: noteId } : null),
+  )
+}
+
+/**
  * "Wrap in" applies to the shift-click range when there is one, and to the
  * clicked step otherwise. A range that straddles an `else` never reaches here —
  * `siblingRun` refuses to produce one.
@@ -422,6 +457,7 @@ export function participantMenu(
   return [
     {
       items: [
+        inspectItem(deps, { type: 'participant', id }),
         {
           id: 'kind',
           label: 'Change kind',
@@ -516,6 +552,7 @@ export function blockMenu(deps: MenuDeps, block: Block): MenuSection[] {
   return [
     {
       items: [
+        inspectItem(deps, { type: 'block', id: block.id }),
         {
           id: 'add-branch',
           label: 'Add else branch',
@@ -633,25 +670,71 @@ export function moveNote(
   )
 }
 
-export function noteMenu(deps: MenuDeps, noteId: string): MenuSection[] {
-  const { mutate, select } = deps
-  const note = deps.doc.notes.find((n) => n.id === noteId)
-  const derived = note?.state ? 'states' : note?.data ? 'data' : undefined
-  return [
-    ...(derived
+/**
+ * A note, a state line or a data line — wherever it was right-clicked: the
+ * sequence canvas, the States view or the Data view. `here` names the view the
+ * menu opened in, so it does not offer to show the line where it already is.
+ */
+export function noteMenu(
+  deps: MenuDeps,
+  noteId: string,
+  options: { here?: ViewKind } = {},
+): MenuSection[] {
+  const { doc, mutate, select } = deps
+  const note = doc.notes.find((n) => n.id === noteId)
+  if (!note) return []
+  const derived = note.state ? 'states' : note.data ? 'data' : undefined
+  // The step a state or data line follows — what it is *about*.
+  const step = doc.messages
+    .filter((m) => m.order < note.order)
+    .reduce<Message | undefined>((best, m) => (!best || m.order > best.order ? m : best), undefined)
+
+  const show = [
+    ...(derived && options.here !== derived
       ? [
           {
-            items: [
-              {
-                id: `show-${derived}`,
-                label: derived === 'states' ? 'Show in States' : 'Show in Data',
-                onSelect: () => deps.revealView(derived),
-              },
-            ],
+            id: `show-${derived}`,
+            label: derived === 'states' ? 'Show in States' : 'Show in Data',
+            onSelect: () => {
+              if (deps.revealView(derived)) select({ type: 'note', id: noteId })
+            },
+          },
+        ]
+      : []),
+    ...(step && derived
+      ? [
+          {
+            id: 'step',
+            label: 'Select its step',
+            hint: shortStep(step.label),
+            onSelect: () => {
+              if (options.here !== 'sequence') deps.revealView('sequence')
+              select({ type: 'message', id: step.id })
+            },
+          },
+        ]
+      : []),
+  ]
+
+  const data = note.data
+  return [
+    { items: [inspectItem(deps, { type: 'note', id: noteId }), ...show] },
+    ...(data
+      ? [
+          {
+            label: `Operations on ${data.table}`,
+            items: CRUD_OPS.map((op) => ({
+              id: `op-${op}`,
+              label: op,
+              checked: data.ops.includes(op),
+              hint: data.ops.length === 1 && data.ops.includes(op) ? 'removes the line' : undefined,
+              onSelect: () => toggleDataOp(deps, noteId, op),
+            })),
           },
         ]
       : []),
     {
+      label: 'Order',
       items: [
         {
           id: 'up',
@@ -663,9 +746,19 @@ export function noteMenu(deps: MenuDeps, noteId: string): MenuSection[] {
           label: 'Move later',
           onSelect: () => moveNote(mutate, select, noteId, 1),
         },
+      ],
+    },
+    {
+      items: [
+        {
+          id: 'copy',
+          label: 'Copy DSL line',
+          hint: note.sourceLine ? `L${note.sourceLine}` : undefined,
+          onSelect: () => deps.copy(noteLine(note), 'DSL line'),
+        },
         {
           id: 'delete',
-          label: note?.state ? 'Delete state line' : note?.data ? 'Delete data line' : 'Delete note',
+          label: note.state ? 'Delete state line' : note.data ? 'Delete data line' : 'Delete note',
           danger: true,
           onSelect: () => {
             mutate((d) => removeNote(d, noteId))
@@ -679,7 +772,12 @@ export function noteMenu(deps: MenuDeps, noteId: string): MenuSection[] {
 
 /* -------------------------------------------------------- architecture edge */
 
-export function archEdgeMenu(deps: MenuDeps, from: string, to: string): MenuSection[] {
+export function archEdgeMenu(
+  deps: MenuDeps,
+  from: string,
+  to: string,
+  edgeId?: string,
+): MenuSection[] {
   const { doc, select } = deps
   const messages = doc.messages.filter((m) => m.from === from && m.to === to)
   if (!messages.length) return []
@@ -688,6 +786,7 @@ export function archEdgeMenu(deps: MenuDeps, from: string, to: string): MenuSect
   const short = (m: Message) => m.label || '(no label)'
 
   return [
+    ...(edgeId ? [{ items: [inspectItem(deps, { type: 'edge', id: edgeId })] }] : []),
     {
       label: `${label(from)} → ${label(to)}`,
       items: messages.slice(0, 10).map((m) => ({
@@ -716,6 +815,71 @@ export function archEdgeMenu(deps: MenuDeps, from: string, to: string): MenuSect
             deps.revealView('sequence')
             select({ type: 'message', id: messages[0].id })
           },
+        },
+      ],
+    },
+  ]
+}
+
+/* ------------------------------------------------------------------ table */
+
+/**
+ * A database table, from the Schema canvas or a Data view column header. The
+ * hints count what the Data lines say about it, so "is anything using this?"
+ * is answered before anything is opened.
+ */
+export function tableMenu(
+  deps: MenuDeps,
+  name: string,
+  options: { here?: ViewKind } = {},
+): MenuSection[] {
+  const { doc, select } = deps
+  const table = doc.tables.find((t) => t.name === name)
+  const lines = doc.notes.filter((n) => n.data?.table === name)
+  const selectTable = () => select(table ? { type: 'table', name } : null)
+
+  return [
+    {
+      items: [
+        ...(table ? [inspectItem(deps, { type: 'table', name })] : []),
+        ...(options.here !== 'schema' && table
+          ? [
+              {
+                id: 'show-schema',
+                label: 'Show in Schema',
+                onSelect: () => {
+                  if (deps.revealView('schema')) selectTable()
+                },
+              },
+            ]
+          : []),
+        ...(options.here !== 'data'
+          ? [
+              {
+                id: 'show-data',
+                label: 'Show access in Data',
+                hint: lines.length ? `${lines.length} line${lines.length === 1 ? '' : 's'}` : 'none yet',
+                disabled: !lines.length,
+                onSelect: () => {
+                  if (deps.revealView('data')) selectTable()
+                },
+              },
+            ]
+          : []),
+        {
+          id: 'first-use',
+          label: 'Select first data line',
+          disabled: !lines.length,
+          onSelect: () => select({ type: 'note', id: lines[0].id }),
+        },
+      ],
+    },
+    {
+      items: [
+        {
+          id: 'copy-name',
+          label: 'Copy table name',
+          onSelect: () => deps.copy(name, 'table name'),
         },
       ],
     },

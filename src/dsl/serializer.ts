@@ -105,7 +105,7 @@ export function messageLine(m: Message): string {
   return `${m.from}${ARROW_FOR[m.style]}${m.to}: ${m.label}${ref}`
 }
 
-function noteLine(n: Note): string {
+export function noteLine(n: Note): string {
   // `over` and `text` are derived for a state line, so neither is written.
   if (n.state) return `State ${n.state.entity}: ${stateBody(n.state)}`
   if (n.data) return `Data ${n.data.table}: ${dataBody(n.data)}`

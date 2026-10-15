@@ -282,6 +282,8 @@ interface PanelStore extends Persisted {
   focusDoc: (id: SlotId) => boolean
   /** Expand or collapse a project's files in the explorer. */
   toggleProject: (projectId: string) => void
+  /** Replace which projects are expanded — the explorer's expand/collapse all. */
+  setExpanded: (projectIds: string[]) => void
   /** Open a document *and* make sure the explorer is showing it. */
   reveal: (id: SlotId) => void
 }
@@ -466,6 +468,13 @@ export const usePanels = create<PanelStore>((set, get) => ({
         ? prev.expanded.filter((id) => id !== projectId)
         : [...prev.expanded, projectId]
       const next = { ...prev, expanded }
+      persist(next)
+      return next
+    }),
+
+  setExpanded: (projectIds) =>
+    set((prev) => {
+      const next = { ...prev, expanded: [...new Set(projectIds)] }
       persist(next)
       return next
     }),

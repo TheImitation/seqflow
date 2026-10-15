@@ -24,6 +24,7 @@ import { DockView } from './components/DockView'
 import { StatusBar } from './components/StatusBar'
 import { Toolbar } from './components/Toolbar'
 import { ExplorerRail } from './components/ExplorerRail'
+import { InspectorRail } from './components/InspectorRail'
 import { isBackgroundTab, paneIds, usePanels, type SlotId } from './state/panels'
 import { describeSlot, fileNameOf, isToolId, makeDocId, toolForKey, viewOf } from './state/docId'
 import { projectsWithOpenTabs } from './state/explorerTree'
@@ -105,6 +106,10 @@ export default function App() {
         if (panels.focusDoc(id)) return true
         toast(`${fileNameOf(useStore.getState().projectName, view)} is closed — open it from the explorer.`)
         return false
+      },
+      inspect: (selection) => {
+        select(selection)
+        usePanels.getState().openDoc('inspector')
       },
       range: null,
     }),
@@ -322,11 +327,11 @@ export default function App() {
         case 'arch':
           return <ArchitectureCanvas menuDeps={menuDeps} />
         case 'schema':
-          return <SchemaCanvas />
+          return <SchemaCanvas menuDeps={menuDeps} />
         case 'states':
-          return <StatesView />
+          return <StatesView menuDeps={menuDeps} />
         case 'data':
-          return <DataView />
+          return <DataView menuDeps={menuDeps} />
         default:
           return null
       }
@@ -349,7 +354,8 @@ export default function App() {
 
       <div className="workspace">
         {explorerOpen ? <Explorer onToast={toast} /> : <ExplorerRail />}
-        <DockView renderPane={renderPane} labelOf={labelOf} />
+        <DockView renderPane={renderPane} labelOf={labelOf} onToast={toast} />
+        <InspectorRail />
       </div>
 
       <PlaybackBar />

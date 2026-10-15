@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { inferSchemaGraph } from '../dsl/schema'
 import { ContextMenu } from '../components/ContextMenu'
 import { useContextMenu } from '../components/useContextMenu'
-import { viewSection } from '../components/menus'
+import { tableMenu, viewSection, type MenuDeps } from '../components/menus'
 import { ZoomControl } from '../components/ZoomControl'
 import { LayoutControl } from '../components/LayoutControl'
 import { useZoom } from '../components/useZoom'
@@ -26,7 +26,13 @@ import { useGraphLayout } from './useGraphLayout'
  * are hand-authored `table` blocks, though, not inferred from the sequence,
  * so unlike the architecture pane this one carries no "inferred" tag.
  */
-export function SchemaCanvas({ style }: { style?: React.CSSProperties }) {
+export function SchemaCanvas({
+  style,
+  menuDeps,
+}: {
+  style?: React.CSSProperties
+  menuDeps: MenuDeps
+}) {
   const doc = useStore((s) => s.doc)
   const direction = useStore((s) => s.schemaDirection)
   const setDirection = useStore((s) => s.setSchemaDirection)
@@ -188,6 +194,7 @@ export function SchemaCanvas({ style }: { style?: React.CSSProperties }) {
                 onMenu={(event) => {
                   select({ type: 'table', name: n.id })
                   ctx.open(event, [
+                    ...tableMenu(menuDeps, n.id, { here: 'schema' }),
                     {
                       label: 'Position',
                       items: [

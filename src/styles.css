@@ -183,7 +183,8 @@ body {
   inset: 0 -3px;
 }
 
-/* A closed explorer leaves a rail behind on the workspace's left edge. */
+/* A closed explorer leaves a rail behind on the workspace's left edge, and a
+   closed inspector one on the right. */
 .pane-rail {
   flex: 0 0 30px;
   width: 30px;
@@ -210,6 +211,11 @@ body {
 .pane-rail .chev {
   font-size: 15px;
   line-height: 1;
+}
+
+.inspector-rail {
+  border-right: none;
+  border-left: 1px solid var(--border);
 }
 
 .pane-rail .rail-label {

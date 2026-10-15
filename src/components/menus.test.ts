@@ -11,6 +11,7 @@ import {
   canvasMenu,
   noteMenu,
   participantMenu,
+  tableMenu,
   type MenuDeps,
 } from './menus'
 import type { MenuItem, MenuSection } from './useContextMenu'
@@ -73,6 +74,7 @@ function harness(src = SRC) {
     setBranchChoice: vi.fn(),
     suggestFor: vi.fn(),
     revealView: vi.fn(),
+    inspect: vi.fn(),
     range: null,
   }
 
@@ -538,5 +540,119 @@ table uploads @RDS {
     expect(find(menu, 'Delete state line').danger).toBe(true)
     find(menu, 'Show in States').onSelect!()
     expect(h.deps.revealView).toHaveBeenCalledWith('states')
+  })
+})
+
+describe('inspect', () => {
+  it('leads every entity menu and hands the inspector what was clicked', () => {
+    const h = harness()
+    const message = messageBy(h.doc, 'CreateOrder')
+    const block = h.doc.blocks[0]
+    const menus = [
+      arrowMenu(h.deps, message),
+      participantMenu(h.deps, 'Svc'),
+      blockMenu(h.deps, block),
+      archEdgeMenu(h.deps, 'APIGW', 'Svc', 'APIGW->Svc'),
+    ]
+    for (const menu of menus) expect(flatten(menu)[0].label).toBe('Inspect')
+    for (const menu of menus) find(menu, 'Inspect').onSelect!()
+    expect(vi.mocked(h.deps.inspect).mock.calls.map(([s]) => s)).toEqual([
+      { type: 'message', id: message.id },
+      { type: 'participant', id: 'Svc' },
+      { type: 'block', id: block.id },
+      { type: 'edge', id: 'APIGW->Svc' },
+    ])
+  })
+
+  it('is left off an edge menu that was not given the edge', () => {
+    const items = flatten(archEdgeMenu(harness().deps, 'APIGW', 'Svc'))
+    expect(items.some((i) => i.label === 'Inspect')).toBe(false)
+  })
+})
+
+describe('data line menu', () => {
+  const FLOW = `sequenceDiagram
+  participant Svc
+  participant DB : aws:rds
+
+  Svc->>DB: Save
+  Data orders: create, read
+  Svc->>DB: Load
+
+table orders @DB {
+  id: string required
+}
+`
+  const line = (h: ReturnType<typeof harness>) => h.doc.notes.find((n) => n.data)!
+
+  it('ticks the operations the line has, and toggles one off in place', () => {
+    const h = harness(FLOW)
+    const menu = noteMenu(h.deps, line(h).id, { here: 'data' })
+    const ops = menu.find((s) => s.label === 'Operations on orders')!.items
+    expect(ops.filter((i) => i.checked).map((i) => i.label)).toEqual(['create', 'read'])
+    ops.find((i) => i.label === 'read')!.onSelect!()
+    expect(h.text).toContain('Data orders: create\n')
+  })
+
+  it('removes the line when its last operation goes', () => {
+    const h = harness(FLOW.replace('create, read', 'read'))
+    const ops = noteMenu(h.deps, line(h).id).find((s) => s.label === 'Operations on orders')!.items
+    expect(ops.find((i) => i.label === 'read')!.hint).toBe('removes the line')
+    ops.find((i) => i.label === 'read')!.onSelect!()
+    expect(h.doc.notes.some((n) => n.data)).toBe(false)
+    expect(h.selected.at(-1)).toBeNull()
+  })
+
+  it('does not offer to show the line in the view it was opened from', () => {
+    const h = harness(FLOW)
+    const labels = (here?: 'data' | 'sequence') =>
+      flatten(noteMenu(h.deps, line(h).id, { here })).map((i) => i.label)
+    expect(labels('data')).not.toContain('Show in Data')
+    expect(labels('sequence')).toContain('Show in Data')
+  })
+
+  it('selects the step the line follows', () => {
+    const h = harness(FLOW)
+    find(noteMenu(h.deps, line(h).id, { here: 'data' }), 'Select its step').onSelect!()
+    expect(h.selected.at(-1)).toEqual({ type: 'message', id: messageBy(h.doc, 'Save').id })
+    expect(h.deps.revealView).toHaveBeenCalledWith('sequence')
+  })
+
+  it('copies the line as it is written', () => {
+    const h = harness(FLOW)
+    find(noteMenu(h.deps, line(h).id), 'Copy DSL line').onSelect!()
+    expect(h.copied).toEqual(['Data orders: create, read'])
+  })
+})
+
+describe('table menu', () => {
+  const FLOW = `sequenceDiagram
+  participant Svc
+  participant DB : aws:rds
+
+  Svc->>DB: Save
+  Data orders: create
+
+table orders @DB {
+  id: string required
+}
+
+table audit @DB {
+  id: string required
+}
+`
+  it('counts the lines that touch the table, and goes to the first', () => {
+    const h = harness(FLOW)
+    const menu = tableMenu(h.deps, 'orders', { here: 'schema' })
+    expect(find(menu, 'Show access in Data').hint).toBe('1 line')
+    expect(flatten(menu).map((i) => i.label)).not.toContain('Show in Schema')
+    find(menu, 'Select first data line').onSelect!()
+    expect(h.selected.at(-1)).toMatchObject({ type: 'note' })
+  })
+
+  it('has nothing to show for a table no line touches', () => {
+    const menu = tableMenu(harness(FLOW).deps, 'audit', { here: 'schema' })
+    expect(find(menu, 'Show access in Data').disabled).toBe(true)
+    expect(find(menu, 'Select first data line').disabled).toBe(true)
   })
 })

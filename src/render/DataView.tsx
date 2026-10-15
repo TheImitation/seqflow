@@ -11,6 +11,9 @@ import {
   type TableAccess,
 } from '../dsl/crud'
 import { shortStep, stepNumber } from '../dsl/states'
+import { ContextMenu } from '../components/ContextMenu'
+import { useContextMenu } from '../components/useContextMenu'
+import { arrowMenu, noteMenu, tableMenu, type MenuDeps } from '../components/menus'
 import { useStore } from '../state/store'
 
 /**
@@ -21,12 +24,39 @@ import { useStore } from '../state/store'
  * sends and the ones it can return.
  *
  * Clicking a cell selects the `Data` line behind it, which moves the editor to
- * that line and opens it in the inspector — this view never edits.
+ * that line and opens it in the inspector — this view never edits by click.
+ * Right-click is where it does: a cell gets the line's own menu (its operations
+ * toggle there), an operation the full arrow menu, a column the table's. One
+ * delegated handler reads which from `data-*` marks, so the rows stay dumb.
  */
-export function DataView({ style }: { style?: React.CSSProperties }) {
+export function DataView({
+  style,
+  menuDeps,
+}: {
+  style?: React.CSSProperties
+  menuDeps: MenuDeps
+}) {
   const doc = useStore((s) => s.doc)
   const selection = useStore((s) => s.selection)
   const select = useStore((s) => s.select)
+  const ctx = useContextMenu()
+
+  const onMenu = (e: React.MouseEvent) => {
+    const hit = (e.target as HTMLElement).closest<HTMLElement>('[data-note], [data-step], [data-table]')
+    if (!hit) return
+    const { note, step, table } = hit.dataset
+    if (note) {
+      select({ type: 'note', id: note })
+      ctx.open(e, noteMenu(menuDeps, note, { here: 'data' }))
+    } else if (step) {
+      const message = doc.messages.find((m) => m.id === step)
+      if (!message) return
+      select({ type: 'message', id: step })
+      ctx.open(e, arrowMenu(menuDeps, message))
+    } else if (table) {
+      ctx.open(e, tableMenu(menuDeps, table, { here: 'data' }))
+    }
+  }
 
   const matrix = useMemo(() => deriveAccess(doc), [doc])
   const selectedNote = selection?.type === 'note' ? selection.id : undefined
@@ -68,7 +98,7 @@ export function DataView({ style }: { style?: React.CSSProperties }) {
   return (
     <section className="pane" style={style}>
       {head}
-      <div className="pane-body data-body">
+      <div className="pane-body data-body" onContextMenu={onMenu}>
         <div className="access-scroll">
           <table className="access-matrix">
             <thead>
@@ -80,6 +110,7 @@ export function DataView({ style }: { style?: React.CSSProperties }) {
                     key={t.table}
                     className={`table${t.gaps.includes('untouched') ? ' untouched' : ''}${t.declared ? '' : ' undeclared'}`}
                     title={tableTitle(t)}
+                    data-table={t.table}
                   >
                     <span>{t.table}</span>
                   </th>
@@ -124,6 +155,7 @@ export function DataView({ style }: { style?: React.CSSProperties }) {
           </div>
         )}
       </div>
+      {ctx.menu && <ContextMenu menu={ctx.menu} onClose={ctx.close} />}
     </section>
   )
 }
@@ -144,7 +176,7 @@ function OperationRow({
   const name = op.message?.contractRef
   return (
     <tr className={`${op.isUnhappy ? 'unhappy' : ''}${selected ? ' selected' : ''}`}>
-      <th className="op" title={op.message?.label}>
+      <th className="op" title={op.message?.label} data-step={op.message?.id}>
         {num && <span className="num">{num}</span>}
         <span className="what">
           {name ? <b>{name}</b> : null}
@@ -165,6 +197,7 @@ function OperationRow({
           <td key={t.table} className={`cell hit${lineSelected ? ' selected' : ''}`}>
             <button
               onClick={() => line && onSelect(line.note.id)}
+              data-note={line?.note.id}
               title={`${name || shortStep(op.message?.label) || 'This step'}: ${dataProse({ table: t.table, ops })}`}
             >
               {ops.map((x: CrudOp) => (

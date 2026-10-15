@@ -17,6 +17,9 @@ import {
   type Timeline,
   type TimelineRow,
 } from '../dsl/states'
+import { ContextMenu } from '../components/ContextMenu'
+import { useContextMenu, type MenuSection } from '../components/useContextMenu'
+import { noteMenu, type MenuDeps } from '../components/menus'
 import { useStore } from '../state/store'
 import { layoutLifecycle, STATE } from './stateLayout'
 
@@ -30,7 +33,10 @@ import { layoutLifecycle, STATE } from './stateLayout'
  *   is walking, so it follows the Outcomes picker and the lit-up arrow.
  *
  * Clicking anything selects the `State` line behind it, which moves the
- * editor to that line and opens it in the inspector — this view never edits.
+ * editor to that line and opens it in the inspector — this view never edits
+ * by click. Right-clicking anything that names a line opens that line's menu
+ * (inspect it, select its step, move or delete it); elsewhere, the mode. Every
+ * pickable element carries its line in `data-note`, read by one handler.
  */
 
 type Mode = 'lifecycles' | 'timeline'
@@ -65,13 +71,20 @@ function toneOf(state: LifecycleState | undefined): Tone {
 
 type ToneMap = Map<string, Map<string, Tone>>
 
-export function StatesView({ style }: { style?: React.CSSProperties }) {
+export function StatesView({
+  style,
+  menuDeps,
+}: {
+  style?: React.CSSProperties
+  menuDeps: MenuDeps
+}) {
   const doc = useStore((s) => s.doc)
   const branchChoice = useStore((s) => s.playback.branchChoice)
   const playbackIndex = useStore((s) => s.playback.index)
   const selection = useStore((s) => s.selection)
   const select = useStore((s) => s.select)
   const [mode, setModeState] = useState<Mode>(readMode)
+  const ctx = useContextMenu()
 
   const setMode = (next: Mode) => {
     setModeState(next)
@@ -92,6 +105,24 @@ export function StatesView({ style }: { style?: React.CSSProperties }) {
   const selectedNote = selection?.type === 'note' ? selection.id : undefined
   const selectNote = (id: string) => select({ type: 'note', id })
   const gaps = lifecycles.reduce((n, l) => n + l.unreached.length + l.unmet.length, 0)
+
+  const modeSection: MenuSection = {
+    label: 'Show',
+    items: [
+      { id: 'lifecycles', label: 'Lifecycles', checked: mode === 'lifecycles', onSelect: () => setMode('lifecycles') },
+      { id: 'timeline', label: 'Timeline', checked: mode === 'timeline', onSelect: () => setMode('timeline') },
+    ],
+  }
+
+  const onMenu = (e: React.MouseEvent) => {
+    const note = (e.target as Element).closest<HTMLElement | SVGElement>('[data-note]')?.dataset.note
+    if (note) {
+      select({ type: 'note', id: note })
+      ctx.open(e, noteMenu(menuDeps, note, { here: 'states' }))
+    } else {
+      ctx.open(e, [modeSection])
+    }
+  }
 
   const head = (
     <div className="pane-head" data-head="states">
@@ -148,7 +179,7 @@ export function StatesView({ style }: { style?: React.CSSProperties }) {
   return (
     <section className="pane" style={style}>
       {head}
-      <div className={`pane-body states-body ${mode}`}>
+      <div className={`pane-body states-body ${mode}`} onContextMenu={onMenu}>
         {mode === 'lifecycles' ? (
           <div className="lifecycle-grid">
             {lifecycles.map((l) => (
@@ -171,6 +202,7 @@ export function StatesView({ style }: { style?: React.CSSProperties }) {
           />
         )}
       </div>
+      {ctx.menu && <ContextMenu menu={ctx.menu} onClose={ctx.close} />}
     </section>
   )
 }
@@ -234,6 +266,7 @@ function LifecycleCard({
                 selectedEdge?.id === e.id ? ' selected' : ''
               }`}
               onClick={() => onSelect(e.edge.lines[0].note.id)}
+              data-note={e.edge.lines[0].note.id}
             >
               <path className="line" d={e.path} />
               <polygon
@@ -284,6 +317,7 @@ function LifecycleCard({
                   selected ? ' selected' : ''
                 }`}
                 onClick={() => target && onSelect(target)}
+                data-note={target}
               >
                 <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={n.h / 2} />
                 {n.state.final && (
@@ -319,6 +353,7 @@ function LifecycleCard({
                     key={line.note.id}
                     className={`need${line.note.id === selectedNote ? ' selected' : ''}`}
                     onClick={() => onSelect(line.note.id)}
+                    data-note={line.note.id}
                     title={line.trigger?.label}
                   >
                     <span className={`state-chip ${toneOf(state)}`}>{state.name}</span>
@@ -342,6 +377,7 @@ function LifecycleCard({
                     key={state.name}
                     className="need"
                     onClick={() => onSelect(state.requiredBy[0].note.id)}
+                    data-note={state.requiredBy[0].note.id}
                   >
                     <span className="state-chip unmet">{state.name}</span>
                     <span className="by">{[...new Set(state.requiredBy.map(stepRef))].join(', ')}</span>
@@ -470,7 +506,12 @@ function TimelineTable({
                       row.steps.some((s) => s.isUnhappy) ? ' unhappy' : ''
                     }`}
                   >
-                    <th scope="row" className="step" onClick={() => onSelect(row.steps[0].note.id)}>
+                    <th
+                      scope="row"
+                      className="step"
+                      onClick={() => onSelect(row.steps[0].note.id)}
+                      data-note={row.steps[0].note.id}
+                    >
                       <StepLabel row={row} />
                     </th>
                     {timeline.entities.map((e) => (
@@ -544,6 +585,7 @@ function Cell({
       <button
         className={`state-chip ${tone} ${step.state.kind}${step.drift !== undefined ? ' drift' : ''}`}
         onClick={() => onSelect(step.note.id)}
+        data-note={step.note.id}
         title={cellTitle(step)}
       >
         {step.state.kind === 'holds' && <span className="mark">needs</span>}
