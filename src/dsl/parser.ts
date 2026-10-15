@@ -20,6 +20,8 @@ import {
   type SequenceDoc,
   type Transport,
 } from './ast'
+import { formatState, parseStateBody, resolveEntity, stateIssues } from './states'
+import { dataIssues, formatData, laneOfTable, parseDataBody } from './crud'
 
 export interface ParseIssue {
   line: number
@@ -183,6 +185,10 @@ const ARROW_RE =
   /^(\S+?)\s*(-->>|--x|--\)|-->|->>|-x|-\)|->)\s*([+-]?)\s*([^:]+?)\s*:\s*(.*)$/
 
 const NOTE_RE = /^note\s+(over|left of|right of)\s+([^:]+):\s*(.*)$/i
+/** `State applicants: a -> b`. The entity may name a column: `uploads.status`. */
+const STATE_RE = /^state\s+([A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)?)\s*:\s*(.*)$/i
+/** `Data matches: create` — the table a step touches, and how. */
+const DATA_RE = /^data\s+([A-Za-z_][\w-]*)\s*:\s*(.*)$/i
 const MODEL_OPEN_RE = /^model\s+([A-Za-z_][\w-]*)\s*(?:"([^"]*)")?\s*\{\s*$/
 const CONTRACT_OPEN_RE = /^contract\s+([A-Za-z_][\w-]*)\s*\{\s*$/
 const TABLE_OPEN_RE =
@@ -493,6 +499,56 @@ export function parse(text: string): ParseResult {
       continue
     }
 
+    /* ---------------------------------------------------------------- state */
+    const stateMatch = STATE_RE.exec(line)
+    if (stateMatch) {
+      const state = parseStateBody(stateMatch[1], stateMatch[2])
+      if (!state) {
+        err(
+          lineNo,
+          `Could not parse state: "${line}" — expected \`State <entity>: <from> -> <to>\`, \`-> <to>\` or \`<to>\`.`,
+        )
+        continue
+      }
+      // Its lane depends on tables not read yet, so `over` is filled in below.
+      doc.notes.push({
+        id: `n${noteSeq++}`,
+        over: [],
+        text: formatState(state),
+        order: order++,
+        placement: 'over',
+        parentBlock: openBlockFrame()?.id,
+        state,
+        sourceLine: lineNo,
+      })
+      continue
+    }
+
+    /* ----------------------------------------------------------------- data */
+    const dataMatch = DATA_RE.exec(line)
+    if (dataMatch) {
+      const data = parseDataBody(dataMatch[1], dataMatch[2])
+      if (!data) {
+        err(
+          lineNo,
+          `Could not parse data access: "${line}" — expected \`Data <table>: create, read, update, delete\` (any of them).`,
+        )
+        continue
+      }
+      // Like a state line, its lane is the table's owner, filled in below.
+      doc.notes.push({
+        id: `n${noteSeq++}`,
+        over: [],
+        text: formatData(data),
+        order: order++,
+        placement: 'over',
+        parentBlock: openBlockFrame()?.id,
+        data,
+        sourceLine: lineNo,
+      })
+      continue
+    }
+
     /* ----------------------------------------------------------------- note */
     const noteMatch = NOTE_RE.exec(line)
     if (noteMatch) {
@@ -603,6 +659,21 @@ export function parse(text: string): ParseResult {
       )
     }
   }
+
+  // A state is drawn on the lane of the table it is about — a lookup, now
+  // that every table has been read, never a guess from nearby arrows.
+  for (const n of doc.notes) {
+    if (n.data) {
+      const lane = laneOfTable(doc, n.data.table)
+      n.over = lane ? [lane] : []
+      continue
+    }
+    if (!n.state) continue
+    const lane = resolveEntity(doc, n.state.entity).participantId
+    n.over = lane ? [lane] : []
+  }
+  for (const issue of stateIssues(doc)) warn(issue.line, issue.message)
+  for (const issue of dataIssues(doc)) warn(issue.line, issue.message)
 
   return { doc, errors, warnings }
 }

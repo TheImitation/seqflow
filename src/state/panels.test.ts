@@ -16,7 +16,7 @@ import { isBackgroundTab, openSlots, usePanels, visibleViews } from './panels'
  * want: real document ids, and no IndexedDB needed to get them.
  */
 const P = PENDING_PROJECT_ID
-const [editor, sequence, arch, schema] = docIdsOf(P)
+const [editor, sequence, arch, schema, states, data] = docIdsOf(P)
 const inspector: SlotId = 'inspector'
 
 const reset = () => usePanels.getState().resetLayout()
@@ -27,15 +27,23 @@ describe('panel visibility', () => {
   beforeEach(reset)
 
   it('starts with everything on screen', () => {
-    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema'])
+    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema', 'states', 'data'])
     expect(openSlots(root(), P)).toContain(inspector)
+  })
+
+  it('starts States and Data as tabs behind Schema rather than more columns', () => {
+    const home = findPane(root(), states)!.leaf
+    expect(home.panes).toEqual([schema, states, data])
+    expect(home.active).toBe(schema)
+    expect(isBackgroundTab(root(), states)).toBe(true)
+    expect(isBackgroundTab(root(), data)).toBe(true)
   })
 
   it('toggles a pane off and back on', () => {
     usePanels.getState().toggle(sequence)
-    expect(shown()).toEqual(['dsl', 'arch', 'schema'])
+    expect(shown()).toEqual(['dsl', 'arch', 'schema', 'states', 'data'])
     usePanels.getState().toggle(sequence)
-    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema'])
+    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema', 'states', 'data'])
   })
 
   it('refuses to close the last remaining panel', () => {
@@ -75,7 +83,7 @@ describe('panel visibility', () => {
     usePanels.getState().hide(arch)
     usePanels.getState().show(arch)
 
-    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema'])
+    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema', 'states', 'data'])
     expect([...widths().entries()]).toEqual([...before.entries()])
   })
 
@@ -94,7 +102,7 @@ describe('tabs', () => {
     const target = findPane(root(), arch)!.path
     usePanels.getState().dockPane(schema, target, 'center')
     expect(findPane(root(), schema)!.leaf.panes).toEqual([arch, schema])
-    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema'])
+    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema', 'states', 'data'])
   })
 
   it('reports a pane hidden behind another tab', () => {
@@ -246,7 +254,7 @@ describe('setRoot', () => {
     const before = root()
     usePanels.getState().hide(schema)
     usePanels.getState().setRoot(before)
-    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema'])
+    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema', 'states', 'data'])
   })
 
   it('forgets a closed pane that the restored tree brings back', () => {
@@ -284,7 +292,7 @@ describe('resetLayout', () => {
     usePanels.getState().hide(schema)
     usePanels.getState().toggleMinimap()
     reset()
-    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema'])
+    expect(shown()).toEqual(['dsl', 'sequence', 'arch', 'schema', 'states', 'data'])
     expect(usePanels.getState().closed).toEqual([])
     expect(usePanels.getState().minimap).toBe(true)
   })

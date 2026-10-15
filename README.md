@@ -12,6 +12,11 @@ Three panes over one document:
 | **Sequence** | Custom SVG, editable by hand. Drag between lifelines to create a step, drag arrows to reorder, drag arrowheads to retarget, drag lanes to reorder. Right-click anything for structural edits. |
 | **Architecture** | Derived on every change — one node per participant, one edge per unique `(from, to)` pair. Never edited directly. |
 
+Three more projections sit beside them: **Schema**, the tables as an ER
+diagram; **States**, what the data is doing while the sequence runs (see
+[Data states](#data-states)); and **Data**, which tables each operation
+creates, reads, updates and deletes (see [Data access](#data-access)).
+
 Plus a **contract inspector** on the right: attach a reusable request/response model
 to any link, and generate its unhappy paths as real `alt` / `opt` blocks.
 
@@ -50,12 +55,14 @@ sequenceDiagram
   <A>-x<B>: <label>       // fire-and-forget — no response expected
 
   Note over <A>,<B>: <text>
+  State <entity>: <from> -> <to>   // what the data is doing — see Data states
+  Data <table>: create, read       // what a step does to a table — see Data access
   loop <label> ... end
   alt <label> ... else <label> ... end
   opt <label> ... end
 ```
 
-The only addition to Mermaid is the `: <kind>` tag on participants, which is what
+The main addition to Mermaid is the `: <kind>` tag on participants, which is what
 makes architecture inference and AWS-awareness possible:
 
 | Group | Kinds |
@@ -172,6 +179,98 @@ and the inspector hides the model picker for them.
 Arrows carrying a contract get a badge at their midpoint; hovering it shows the
 method and happy-path code, and clicking opens the inspector.
 
+### Data states
+
+A sequence says what calls what; it does not say what state the data is in
+while it happens. A `State` line pins one entity to a value at one point in the
+sequence, straight after the step that causes it:
+
+```
+Pre->>RDS: (9) Flag the whole upload ready @MarkReady
+RDS-->>Pre: Upload flagged
+State uploads: processing -> ready_for_analysis     moves
+State applicants: -> processing                      created here
+State campaigns: analysed                            a precondition
+```
+
+| Form | Means | Draws a transition |
+|---|---|---|
+| `a -> b` | the step before it moves the entity from `a` to `b` | yes |
+| `-> b` | the entity comes into existence as `b` | yes, from the initial dot |
+| `b` | the step relies on it already being `b` | no |
+
+The entity is a table name, meaning its `status` column, or `table.column`. A
+name that matches no table is a free entity and accepts any value; one that
+does is checked against the column's enum, so a typo or an undeclared state is
+a parse warning. On the sequence canvas a state line is a pill on the lifeline
+of the participant that owns the table — the UML state invariant.
+
+Only two of the forms are transitions, deliberately. Document order is not
+time: an `opt` for exporting sits after the poller loop in the file, and an
+edge inferred from "this line comes after that one" would invent a transition
+between separate journeys. So a move names where it moves *from*, and a bare
+value only asserts.
+
+The **States** pane (a tab behind Schema by default) reads those lines
+two ways:
+
+- **Lifecycles** — one small state diagram per entity: every state, every way
+  between them labelled with the contract that causes it, failure-only states
+  and dashed failure edges in amber, final states double-ringed. Underneath,
+  the gaps: values the enum **declares that nothing reaches**, and states a step
+  **needs that nothing produces**. Independent of playback; it is a property of
+  the design.
+- **Timeline** — one row per step on the path playback is walking, one column
+  per entity, each cell the value it holds there. It follows the Outcomes
+  picker and highlights the row the lit arrow has reached. A line whose
+  starting state the path never produces is marked `≠` — a missing dependency
+  on a real journey, or the walk running from one journey into the next, which
+  only the author can tell apart.
+
+A line attaches to the step it follows. When that is a reply — they rarely
+carry the contract — it is traced back to the request it answers, so a line
+under `RDS-->>Pre: Upload flagged` is credited to `@MarkReady`.
+
+You never have to type one: right-click an arrow → **Record a state after ▸
+table ▸ value**, and the form is chosen for you from what the walk reaching
+that arrow already holds — nothing yet is a creation, the same value a
+precondition, anything else a move from it. The inspector edits the entity,
+the form and the values.
+
+### Data access
+
+A `State` line says what a status column holds; it cannot say that a step
+*reads* a table, or writes one without moving a status. A `Data` line says
+what the step it follows does to one table:
+
+```
+Poller->>RDS: (21) Write the campaign's matches @SaveMatches
+RDS-->>Poller: Matches written
+Data matches: create
+Data match_chunk_pairs: create
+Data analysis_configs: read
+```
+
+The operations are `create`, `read`, `update` and `delete`, in any order and
+any combination, separated by commas or spaces; `insert`, `select` and
+`upsert` (create and update) are accepted and written back as the four words.
+A line naming a table the document does not declare is a parse warning. Like
+a state line, it attaches to the step it follows — a reply is traced back to
+the request it answers — and is drawn on the lane of the participant that owns
+the table, as a square-cornered pill.
+
+The **Data** pane (a tab behind Schema by default) is a matrix: one row
+per operation, in sequence order, one column per table, each cell a letter
+per operation — **C**, **R**, **U**, **D**. Beside each operation is what it
+**publishes**: the request model its contract sends and the models it can
+return, with their fields on hover. Underneath, the gaps: tables nothing
+touches, tables something reads or writes but nothing creates (seeded, or a
+line is missing), and tables written but never read. Clicking a cell selects
+its line.
+
+Right-click an arrow → **Record data access ▸ table ▸ operation** adds a line,
+or toggles that operation on the line the step already has for the table.
+
 ### Mermaid compatibility
 
 `autonumber`, `actor`, activation suffixes (`A->>+B`), `activate`/`deactivate`,
@@ -196,6 +295,8 @@ bar, so a Mermaid file still imports rather than failing.
 | **Add a participant** | Toolbar `+ Participant`, or right-click empty canvas → *Add participant ▸* by kind. |
 | **Wrap steps in a block** | Shift-click two arrows, right-click → *Wrap N steps in ▸*. |
 | **Add an else branch** | Right-click the block → *Add else branch*. |
+| **Record a data state** | Right-click an arrow → *Record a state after ▸ table ▸ value*. |
+| **Record data access** | Right-click an arrow → *Record data access ▸ table ▸ create / read / update / delete*. |
 | **Build a request body** | Contract inspector → *Request body* → click a field to edit it, `+ Field` to add. |
 | **Change how a body is sent** | *Request body → Templates…* — file upload, form, raw text, CSV, binary, none. |
 | **Reuse a common shape** | `+ Shape…` in the field tree — Error, Pagination, Money, Address, Timestamps, File metadata. |
@@ -216,6 +317,8 @@ each project's four views as files:
     identity.sequence
     identity.arch
     identity.schema           RO
+    identity.states           RO
+    identity.data             RO
 ▸ Agentic — 02 Retrieval       2
 ```
 
@@ -232,10 +335,10 @@ prefix and differ at the end — `Agentic — 00 Platform spine` and
 - Clicking a file in another project switches to it, flushing the open project
   first. The workspace keeps its arrangement and is re-pointed at the new
   project's documents, so nothing moves.
-- `identity.arch` and `identity.schema` are **derived from the DSL** and shown
-  dimmed, the way an editor dims build output. Only the schema is genuinely
-  read-only; the architecture view is a projection you can still edit
-  *through*, via its right-click menus.
+- `identity.arch`, `identity.schema`, `identity.states` and `identity.data` are
+  **derived from the DSL** and shown dimmed, the way an editor dims build
+  output. The schema, states and data views are genuinely read-only; the architecture view is a
+  projection you can still edit *through*, via its right-click menus.
 - The dot marks unsaved text. It sits on the `.dsl` file, never on a
   projection — and moves up to the folder while it is collapsed, so a pending
   change cannot hide behind a twisty. The number on a collapsed folder is how
@@ -261,7 +364,8 @@ lives. Three operations exist only here — there is no other way to reach them.
 
 | Target | Menu |
 |---|---|
-| **Arrow** | Suggest unhappy paths · **Wrap in** ▸ · Add reply · Duplicate · **Reverse direction** · Move earlier/later · Arrow style ▸ · Contract ▸ · Play from here · Copy DSL line · Delete |
+| **Arrow** | Suggest unhappy paths · **Wrap in** ▸ · Add reply · Duplicate · **Reverse direction** · Move earlier/later · **Record a state after** ▸ · Arrow style ▸ · Contract ▸ · Play from here · Copy DSL line · Delete |
+| **State line** | Show in States · Move earlier/later · Delete |
 | **Participant lane / architecture node** | Change kind ▸ (grouped, ticked) · Add message to ▸ · Move left/right · Reveal in sequence · Delete (says how many messages go with it) |
 | **Block** | **Add else branch** · Change type ▸ · Mark as (unhappy) · Walk *branch* during playback · Move earlier/later · Unwrap · Delete with contents |
 | **Architecture edge** | The messages the link stands for, each selectable · Suggest unhappy paths on ▸ · Reveal in sequence |
@@ -384,25 +488,28 @@ Keyboard: <kbd>space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> step,
 
 ## Panels
 
-Every panel opens and closes, VS Code style, and closing is one action with one
-glyph wherever you find it: the `×` at the far end of a pane head, on a tab, or
-on a file's row in the explorer. A closed pane leaves a 30 px rail on the right
-edge and clicking the rail brings it back where it was; the explorer has its own
-`×` and leaves its rail on the left. The **View** menu lists every panel with its
-state, toggles the explorer and the minimap, and **Reset layout** restores the
-defaults.
+Views open from the **explorer** and from nowhere else: click a file's row to
+open it, or to bring it forward if it already has a tab. There are no view
+shortcuts, no View-menu rows and no rails for views, so the one way in is the
+one that is always on screen. Cross-links such as **Reveal in sequence** and
+**Show in States** bring an open view forward but never open a closed one.
 
-A pane head never loses its `×`. As a pane narrows the head sheds its tools,
-least useful first — the layout picker, then zoom's `−` and `+`, then the rest —
-and widening it brings them straight back. Each head's thresholds are measured
-from what it holds (`styles.css`, *Shedding*), so a narrow Schema keeps its zoom
-at widths where Architecture, which carries more, has already let go of it.
+Every slot in the dock has a tab strip, VS Code style, even when it holds a
+single pane. A tab shows the file name; its `×` (or a middle-click) closes it,
+and the explorer row's `×` does the same. A closed view is reopened from the
+explorer where it was. The explorer has its own `×` and leaves a rail on the
+left to bring it back. The **View** menu toggles the Inspector, the explorer
+and the minimap, and **Reset layout** restores the defaults.
 
-<kbd>⌘1</kbd> DSL · <kbd>⌘2</kbd> Sequence · <kbd>⌘3</kbd> Architecture ·
-<kbd>⌘4</kbd> Schema · <kbd>⌘B</kbd> Inspector. A key names a *view* — "the
-schema of whatever is open" — and is resolved against the open project. These
-fire while you are typing in the editor, the way VS Code's do — the other
-shortcuts stand down when a text field has focus.
+As a pane narrows its head sheds its tools, least useful first — the layout
+picker, then zoom's `−` and `+`, then the rest — and widening it brings them
+straight back. Each head's thresholds are measured from what it holds
+(`styles.css`, *Shedding*), so a narrow Schema keeps its zoom at widths where
+Architecture, which carries more, has already let go of it.
+
+<kbd>⌘B</kbd> Inspector. It fires while you are typing in the editor, the way
+VS Code's shortcuts do — the other shortcuts stand down when a text field has
+focus.
 
 ### Minimap
 
@@ -473,14 +580,14 @@ Comprehend into a vector index, with a DLQ on extraction failure.
 
 | Target | Output |
 |---|---|
-| Mermaid | Valid `sequenceDiagram` text, `: <kind>` tags stripped |
-| PlantUML | `@startuml`/`@enduml`, kinds mapped to `actor`/`database`/`queue` or a stereotype |
+| Mermaid | Valid `sequenceDiagram` text, `: <kind>` tags stripped, state and data lines as notes on their lane |
+| PlantUML | `@startuml`/`@enduml`, kinds mapped to `actor`/`database`/`queue` or a stereotype, state lines as `hnote`, data lines as `rnote` |
 | draw.io | mxGraph XML for the architecture view, at the dagre-computed positions |
 | AWS CDK (TypeScript) | Starter stack: one construct per `aws:*` participant, wired per the inferred edges |
 | OpenAPI 3.0 | One path/method/response per HTTP contract — happy and unhappy both |
 | AsyncAPI 2.x | One channel per async contract, failure modes preserved as an extension |
-| PNG / SVG | Snapshot of either diagram, styles inlined |
-| Design review `.docx` | A Word engineering design review: metrics, diagrams, dependency and step tables, every distinct outcome path, the failure-coverage gap list, and the schema and contracts |
+| SVG / PNG / JPEG | Snapshot of the sequence, architecture or schema diagram, styles inlined |
+| Design review `.docx` | A Word engineering design review: metrics, diagrams, dependency and step tables, every distinct outcome path, the failure-coverage gap list, the schema and contracts, each entity's lifecycle with its gaps, and every operation's published payload and the tables it creates, reads, updates or deletes |
 | Project `.json` | The whole document, for import elsewhere |
 
 ### The design-review report
@@ -544,11 +651,11 @@ edit or retry from.
 
 ## Layout
 
-The workspace is a **docking tree**, not a fixed row. Drag any pane by its header
-and drop it on an edge of another pane to split that slot, or on the centre to
-stack the two as tabs. A highlighted preview shows where it will land. Splitters
-divide both axes, closed panes collect on a rail at the right edge, and the
-Inspector is an ordinary dockable pane like the rest.
+The workspace is a **docking tree**, not a fixed row. Drag any pane by its tab
+or its header and drop it on an edge of another pane to split that slot, or on
+the centre or the tab strip to stack the two as tabs. A highlighted preview
+shows where it will land. Splitters divide both axes, and the Inspector is an
+ordinary dockable pane like the rest.
 
 A slot holds a **document** — one view of one project, addressed
 `p_abc123#arch` — or a **tool**, of which the Inspector is currently the only
@@ -557,12 +664,13 @@ a pane inside it, because it is how documents are *reached*, and docking it in
 the thing it navigates would let it be closed out from under itself with the
 way back only in a menu.
 
-`⌘1`–`⌘4` and `⌘B` reach a panel rather than blindly toggling it: a closed pane
-opens, a pane hidden behind another tab comes to the front, and only a pane that
-is already showing closes — and not even then if the caret is inside it, since
-these shortcuts deliberately fire while you are typing. A View menu row means the
-same thing (`usePanels.reach`), and **Reveal in sequence** opens the sequence
-before selecting in it rather than selecting into a closed pane.
+`⌘B` reaches the Inspector rather than blindly toggling it: closed opens it,
+hidden behind another tab brings it to the front, and only showing closes it —
+and not even then if the caret is inside it, since the shortcut deliberately
+fires while you are typing. The View menu's Inspector row means the same thing
+(`usePanels.reach`). Views have no such keys: they open from the explorer only
+(`usePanels.openDoc`), and cross-links use `usePanels.focusDoc`, which brings an
+open view forward and reports a closed one rather than opening it.
 
 Two implementation notes worth knowing:
 
@@ -598,8 +706,10 @@ discarded: a tree keyed by pane name becomes one keyed by document, and both the
 
 ```
 src/
-  dsl/            ast.ts, parser.ts, serializer.ts, tree.ts, edit.ts, architecture.ts
-  render/         SequenceCanvas.tsx, ArchitectureCanvas.tsx,
+  dsl/            ast.ts, parser.ts, serializer.ts, tree.ts, edit.ts, architecture.ts,
+                  states.ts (pure: lifecycles, the per-path timeline, entity lookup)
+  render/         SequenceCanvas.tsx, ArchitectureCanvas.tsx, SchemaCanvas.tsx,
+                  StatesView.tsx, stateLayout.ts (dagre, one diagram per entity),
                   sequenceLayout.ts, layout.ts (dagre), aws-icons/
   playback/       usePlayback.ts
   contracts/      contractStore.ts, unhappyPathRules.ts, generateUnhappyPaths.ts,

@@ -1,5 +1,6 @@
 import {
   contractByName,
+  CRUD_OPS,
   KIND_GROUPS,
   type Block,
   type Message,
@@ -12,6 +13,7 @@ import {
   changeBlockType,
   duplicateMessage,
   insertMessage,
+  insertNote,
   moveParticipant,
   moveStep,
   removeBlock,
@@ -22,7 +24,9 @@ import {
   wrapInBlock,
   type WrapResult,
 } from '../dsl/edit'
+import { trailingAnnotations } from '../dsl/crud'
 import { messageLine } from '../dsl/serializer'
+import { stateAfter, stateChangeTo, stateTargets, trailingStates } from '../dsl/states'
 import { buildTree, siblingRun, type SiblingRun } from '../dsl/tree'
 import { draftContract } from '../contracts/contractStore'
 import { KIND_LABEL } from '../render/aws-icons/labels'
@@ -46,8 +50,11 @@ export interface MenuDeps {
   /** The shift-click range, when one is active and legal. */
   range: (SiblingRun & { anchorId: string }) | null
   copy: (text: string, what: string) => void
-  /** Open a view of the open project, or bring it forward. Never closes one. */
-  openView: (view: ViewKind) => void
+  /**
+   * Bring a view of the open project forward if it has a tab, and say whether
+   * it did. Never opens or closes one — views open from the explorer only.
+   */
+  revealView: (view: ViewKind) => boolean
 }
 
 const STYLES: { value: MessageStyle; label: string; arrow: string }[] = [
@@ -121,6 +128,9 @@ export function arrowMenu(deps: MenuDeps, message: Message): MenuSection[] {
           onSelect: () => mutate((d) => void moveStep(d, message.id, 1)),
         },
       ],
+    },
+    {
+      items: [recordStateItem(deps, message), recordDataItem(deps, message)],
     },
     {
       label: 'Style',
@@ -216,6 +226,119 @@ export function arrowMenu(deps: MenuDeps, message: Message): MenuSection[] {
       ],
     },
   ]
+}
+
+/**
+ * Pin an entity to a value straight after this step. Which of the three line
+ * forms gets written follows from what the walk reaching this arrow already
+ * has: nothing yet is a creation, the same value is a precondition, anything
+ * else is a move from it — so the menu never asks for the form.
+ */
+function recordStateItem(deps: MenuDeps, message: Message) {
+  const { doc, mutate, select } = deps
+  const targets = stateTargets(doc).filter((t) => t.values.length)
+  // Below any lines the step already has, so theirs still apply first.
+  const at = message.order + 1 + trailingStates(doc, message).length
+
+  return {
+    id: 'record-state',
+    label: 'Record a state after',
+    hint: targets.length ? undefined : 'no status columns',
+    disabled: !targets.length,
+    items: targets.map((target) => {
+      const held = stateAfter(doc, message, target.key)
+      return {
+        id: `state-${target.key}`,
+        label: target.name,
+        hint: held ? `is ${held}` : undefined,
+        items: target.values.map((value) => ({
+          id: `state-${target.key}-${value}`,
+          label: value,
+          checked: value === held,
+          hint: held === undefined ? 'created' : value === held ? 'requires' : `from ${held}`,
+          onSelect: () =>
+            mutate(
+              (d) =>
+                void insertNote(d, at, {
+                  over: [],
+                  text: '',
+                  placement: 'over',
+                  parentBlock: message.parentBlock,
+                  state: stateChangeTo(target.name, held, value),
+                }),
+              (fresh) => {
+                const created = fresh.notes.find((n) => n.order === at)
+                if (created) select({ type: 'note', id: created.id })
+              },
+            ),
+        })),
+      }
+    }),
+  }
+}
+
+/**
+ * Say what this step does to a table. A table the step already has a line for
+ * is edited in place — the operation toggles on that line, and the last one
+ * off removes it — so a step never collects two lines about one table.
+ */
+function recordDataItem(deps: MenuDeps, message: Message) {
+  const { doc, mutate, select } = deps
+  const trailing = trailingAnnotations(doc, message)
+  // Below any lines the step already has, as a state line goes.
+  const at = message.order + 1 + trailing.length
+
+  return {
+    id: 'record-data',
+    label: 'Record data access',
+    hint: doc.tables.length ? undefined : 'no tables',
+    disabled: !doc.tables.length,
+    items: doc.tables.map((table) => {
+      const existing = trailing.find((n) => n.data?.table === table.name)
+      const has = new Set(existing?.data?.ops ?? [])
+      return {
+        id: `data-${table.name}`,
+        label: table.name,
+        hint: has.size ? [...has].join(', ') : undefined,
+        items: CRUD_OPS.map((op) => ({
+          id: `data-${table.name}-${op}`,
+          label: op,
+          checked: has.has(op),
+          onSelect: () => {
+            if (existing) {
+              const next = new Set(has)
+              if (next.has(op)) next.delete(op)
+              else next.add(op)
+              mutate(
+                (d) => {
+                  const n = d.notes.find((x) => x.id === existing.id)
+                  if (!n?.data) return
+                  if (!next.size) removeNote(d, n.id)
+                  else n.data = { table: n.data.table, ops: CRUD_OPS.filter((x) => next.has(x)) }
+                },
+                () => select(next.size ? { type: 'note', id: existing.id } : null),
+              )
+              return
+            }
+            mutate(
+              (d) =>
+                void insertNote(d, at, {
+                  over: [],
+                  text: '',
+                  placement: 'over',
+                  parentBlock: message.parentBlock,
+                  data: { table: table.name, ops: [op] },
+                }),
+              (fresh) => {
+                const created = fresh.notes.find((n) => n.order === at)
+                if (created) select({ type: 'note', id: created.id })
+              },
+            )
+          },
+        })),
+      }
+    }),
+  }
 }
 
 /**
@@ -357,7 +480,7 @@ export function participantMenu(
                 label: 'Reveal in sequence',
                 hint: `${touching.length} interaction${touching.length === 1 ? '' : 's'}`,
                 onSelect: () => {
-                  deps.openView('sequence')
+                  deps.revealView('sequence')
                   select({ type: 'message', id: touching[0].id })
                 },
               },
@@ -486,24 +609,63 @@ export function blockMenu(deps: MenuDeps, block: Block): MenuSection[] {
 
 /* ------------------------------------------------------------------- note */
 
+/**
+ * Move a note and keep it selected. Note ids are positional — `n0, n1…` in
+ * source order — so after swapping two notes the old id names the *other*
+ * one, and the selection would silently jump to it. Re-found by the order it
+ * moved to, the way `mutate`'s `after` is meant to be used.
+ */
+export function moveNote(
+  mutate: MenuDeps['mutate'],
+  select: MenuDeps['select'],
+  id: string,
+  dir: -1 | 1,
+): void {
+  let at: number | undefined
+  mutate(
+    (d) => {
+      if (moveStep(d, id, dir)) at = d.notes.find((n) => n.id === id)?.order
+    },
+    (fresh) => {
+      const moved = at === undefined ? undefined : fresh.notes.find((n) => n.order === at)
+      if (moved) select({ type: 'note', id: moved.id })
+    },
+  )
+}
+
 export function noteMenu(deps: MenuDeps, noteId: string): MenuSection[] {
   const { mutate, select } = deps
+  const note = deps.doc.notes.find((n) => n.id === noteId)
+  const derived = note?.state ? 'states' : note?.data ? 'data' : undefined
   return [
+    ...(derived
+      ? [
+          {
+            items: [
+              {
+                id: `show-${derived}`,
+                label: derived === 'states' ? 'Show in States' : 'Show in Data',
+                onSelect: () => deps.revealView(derived),
+              },
+            ],
+          },
+        ]
+      : []),
     {
       items: [
         {
           id: 'up',
           label: 'Move earlier',
-          onSelect: () => mutate((d) => void moveStep(d, noteId, -1)),
+          onSelect: () => moveNote(mutate, select, noteId, -1),
         },
         {
           id: 'down',
           label: 'Move later',
-          onSelect: () => mutate((d) => void moveStep(d, noteId, 1)),
+          onSelect: () => moveNote(mutate, select, noteId, 1),
         },
         {
           id: 'delete',
-          label: 'Delete note',
+          label: note?.state ? 'Delete state line' : note?.data ? 'Delete data line' : 'Delete note',
           danger: true,
           onSelect: () => {
             mutate((d) => removeNote(d, noteId))
@@ -551,7 +713,7 @@ export function archEdgeMenu(deps: MenuDeps, from: string, to: string): MenuSect
           label: 'Reveal in sequence',
           hint: `${messages.length} interaction${messages.length === 1 ? '' : 's'}`,
           onSelect: () => {
-            deps.openView('sequence')
+            deps.revealView('sequence')
             select({ type: 'message', id: messages[0].id })
           },
         },

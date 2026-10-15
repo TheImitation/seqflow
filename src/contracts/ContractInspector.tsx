@@ -4,6 +4,7 @@ import {
   BODY_KINDS,
   BODY_MEDIA_TYPE,
   contractByName,
+  CRUD_OPS,
   effectiveBody,
   isDatabaseKind,
   isStructuredBody,
@@ -30,9 +31,13 @@ import {
   renameParticipant,
 } from '../dsl/edit'
 import { DraftField } from '../components/DraftField'
-import { PaneCloseButton } from '../components/PaneRail'
 import { useDismiss } from '../components/useDismiss'
 import { validateContractName, validateParticipantId } from '../dsl/validate'
+import { resolveEntity, stateTargets, walkStates, choiceReaching } from '../dsl/states'
+import { dataProse, laneOfTable } from '../dsl/crud'
+import { moveNote } from '../components/menus'
+import { paneIds, usePanels } from '../state/panels'
+import { makeDocId, shortLabelOf, type ViewKind } from '../state/docId'
 import { KindIcon } from '../render/aws-icons'
 import { KIND_LABEL } from '../render/aws-icons/labels'
 import { useStore, type Selection } from '../state/store'
@@ -57,6 +62,7 @@ import { HEADER_PRESETS, HTTP_METHODS, STATUS_BY_CODE, STATUS_CODES } from './un
 export function ContractInspector() {
   const selection = useStore((s) => s.selection)
   const select = useStore((s) => s.select)
+  const doc = useStore((s) => s.doc)
 
   return (
     <aside className="inspector">
@@ -67,7 +73,7 @@ export function ContractInspector() {
           selection" as a word rather than a second ×. */}
       <div className="pane-head">
         <span className="pane-title">Inspector</span>
-        {selection && <span className="pane-sub">{titleFor(selection)}</span>}
+        {selection && <span className="pane-sub">{titleFor(selection, doc)}</span>}
         <span className="spacer" />
         {selection && (
           <button
@@ -78,7 +84,6 @@ export function ContractInspector() {
             Clear
           </button>
         )}
-        <PaneCloseButton view="inspector" />
       </div>
       <div className="inspector-body">
         <Body />
@@ -87,7 +92,7 @@ export function ContractInspector() {
   )
 }
 
-function titleFor(selection: Selection): string {
+function titleFor(selection: Selection, doc: SequenceDoc): string {
   switch (selection.type) {
     case 'message':
       return 'Interaction'
@@ -95,8 +100,10 @@ function titleFor(selection: Selection): string {
       return 'Participant'
     case 'block':
       return 'Block'
-    case 'note':
-      return 'Note'
+    case 'note': {
+      const note = doc.notes.find((n) => n.id === selection.id)
+      return note?.state ? 'State' : note?.data ? 'Data access' : 'Note'
+    }
     case 'edge':
       return 'Architecture link'
     case 'contract':
@@ -1089,6 +1096,8 @@ function NotePanel({ id }: { id: string }) {
 
   const note = doc.notes.find((n) => n.id === id)
   if (!note) return <EmptyState />
+  if (note.state) return <StatePanel id={id} />
+  if (note.data) return <DataPanel id={id} />
 
   return (
     <section className="section">
@@ -1112,10 +1121,10 @@ function NotePanel({ id }: { id: string }) {
           <input className="mono" type="text" value={note.over.join(', ')} readOnly />
         </label>
         <div className="field-row">
-          <button className="btn sm" onClick={() => mutate((d) => moveStep(d, id, -1))}>
+          <button className="btn sm" onClick={() => moveNote(mutate, select, id, -1)}>
             ↑ Earlier
           </button>
-          <button className="btn sm" onClick={() => mutate((d) => moveStep(d, id, 1))}>
+          <button className="btn sm" onClick={() => moveNote(mutate, select, id, 1)}>
             ↓ Later
           </button>
           <button
@@ -1127,6 +1136,259 @@ function NotePanel({ id }: { id: string }) {
           >
             Delete
           </button>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/* ---------------------------------------------------------------- state */
+
+/** A value the grammar can read back — `[\w-]+` — so an edit can never drop the line. */
+function stateValue(raw: string): string {
+  return raw.trim().replace(/[^\w-]+/g, '_')
+}
+
+/**
+ * Free text for an entity with no declared values. Held as a draft and written
+ * on blur or Enter, because an empty value cannot be written at all — the line
+ * would no longer parse — so editing it keystroke by keystroke made it
+ * impossible to clear and retype.
+ */
+function StateValueInput({ value, onCommit }: { value: string; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const commit = () => {
+    const next = draft === null ? value : stateValue(draft)
+    setDraft(null)
+    if (next && next !== value) onCommit(next)
+  }
+  return (
+    <input
+      className="mono"
+      type="text"
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit()
+        if (e.key === 'Escape') setDraft(null)
+      }}
+    />
+  )
+}
+
+const STATE_FORMS = {
+  moves: 'The step before it moves the entity from one state to another.',
+  creates: 'The entity comes into existence here, in this state.',
+  holds:
+    'A precondition: the step relies on the entity already being in this state. Draws no transition.',
+} as const
+
+function StatePanel({ id }: { id: string }) {
+  const doc = useStore((s) => s.doc)
+  const mutate = useStore((s) => s.mutate)
+  const select = useStore((s) => s.select)
+
+  const note = doc.notes.find((n) => n.id === id)
+  const state = note?.state
+  if (!note || !state) return <EmptyState />
+
+  const entity = resolveEntity(doc, state.entity)
+  const targets = stateTargets(doc)
+  const values = targets.find((t) => t.key === entity.key)?.values ?? []
+  const names = targets.map((t) => t.name)
+  if (!names.includes(state.entity)) names.unshift(state.entity)
+
+  // What the path reaching this line holds just before it — the natural
+  // `from` when the form is switched to a move.
+  const before = walkStates(doc, choiceReaching(doc, note)).find((s) => s.note.id === id)?.before
+
+  const patch = (next: Partial<NonNullable<typeof state>>) =>
+    mutate((draft) => {
+      const n = draft.notes.find((x) => x.id === id)
+      if (!n?.state) return
+      const merged = { ...n.state, ...next }
+      if (merged.kind !== 'moves') delete merged.from
+      else {
+        merged.from =
+          merged.from ??
+          (before && before !== merged.to ? before : undefined) ??
+          values.find((v) => v !== merged.to) ??
+          'previous'
+      }
+      n.state = merged
+    })
+
+  /** A select when the column declares its values, free text when it does not. */
+  const valueField = (value: string, onChange: (v: string) => void) =>
+    entity.domain ? (
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {(values.includes(value) ? values : [value, ...values]).map((v) => (
+          <option key={v} value={v}>
+            {v}
+          </option>
+        ))}
+      </select>
+    ) : (
+      <StateValueInput value={value} onCommit={onChange} />
+    )
+
+  return (
+    <section className="section">
+      <header>State</header>
+      <div className="content">
+        <label className="field">
+          <span>ENTITY</span>
+          <select value={state.entity} onChange={(e) => patch({ entity: e.target.value })}>
+            {names.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="hint">
+          {entity.column
+            ? `The ${entity.key} column${entity.participantId ? `, drawn on ${entity.participantId}` : ''}.`
+            : 'Not a table column, so any value is accepted and it is drawn across the diagram.'}
+        </p>
+
+        <label className="field">
+          <span>FORM</span>
+          <select
+            value={state.kind}
+            onChange={(e) => patch({ kind: e.target.value as typeof state.kind })}
+          >
+            <option value="moves">moves  from → to</option>
+            <option value="creates">created  → to</option>
+            <option value="holds">requires  (already in)</option>
+          </select>
+        </label>
+        <p className="hint">{STATE_FORMS[state.kind]}</p>
+
+        <div className="field-row">
+          {state.kind === 'moves' && (
+            <label className="field">
+              <span>FROM</span>
+              {valueField(state.from ?? '', (from) => patch({ from }))}
+            </label>
+          )}
+          <label className="field">
+            <span>{state.kind === 'holds' ? 'MUST BE' : 'TO'}</span>
+            {valueField(state.to, (to) => patch({ to }))}
+          </label>
+        </div>
+
+        <div className="field-row">
+          <button className="btn sm" onClick={() => moveNote(mutate, select, id, -1)}>
+            ↑ Earlier
+          </button>
+          <button className="btn sm" onClick={() => moveNote(mutate, select, id, 1)}>
+            ↓ Later
+          </button>
+          <button
+            className="btn sm danger"
+            onClick={() => {
+              mutate((d) => removeNote(d, id))
+              select(null)
+            }}
+          >
+            Delete
+          </button>
+        </div>
+        <div className="field-row">
+          <ShowInView view="states" label="Show in States" />
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * A `Data` line: which table the step touches and how. The operations are
+ * checkboxes, and the last one cannot be unticked — a line that touches
+ * nothing says nothing, so it is deleted instead.
+ */
+function DataPanel({ id }: { id: string }) {
+  const doc = useStore((s) => s.doc)
+  const mutate = useStore((s) => s.mutate)
+  const select = useStore((s) => s.select)
+
+  const note = doc.notes.find((n) => n.id === id)
+  const data = note?.data
+  if (!note || !data) return <EmptyState />
+
+  const names = doc.tables.map((t) => t.name)
+  if (!names.includes(data.table)) names.unshift(data.table)
+  const lane = laneOfTable(doc, data.table)
+
+  const patch = (next: Partial<typeof data>) =>
+    mutate((draft) => {
+      const n = draft.notes.find((x) => x.id === id)
+      if (n?.data) n.data = { ...n.data, ...next }
+    })
+
+  const toggle = (op: (typeof CRUD_OPS)[number], on: boolean) => {
+    const set = new Set(data.ops)
+    if (on) set.add(op)
+    else set.delete(op)
+    if (set.size) patch({ ops: CRUD_OPS.filter((x) => set.has(x)) })
+  }
+
+  return (
+    <section className="section">
+      <header>Data access</header>
+      <div className="content">
+        <label className="field">
+          <span>TABLE</span>
+          <select value={data.table} onChange={(e) => patch({ table: e.target.value })}>
+            {names.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="hint">
+          {doc.tables.some((t) => t.name === data.table)
+            ? `${dataProse(data)}${lane ? `, drawn on ${lane}` : ''}.`
+            : 'Not a declared table — declare it with a table block, or pick one.'}
+        </p>
+
+        <div className="field">
+          <span>OPERATIONS</span>
+          {CRUD_OPS.map((op) => (
+            <label key={op} className="check">
+              <input
+                type="checkbox"
+                checked={data.ops.includes(op)}
+                disabled={data.ops.length === 1 && data.ops.includes(op)}
+                onChange={(e) => toggle(op, e.target.checked)}
+              />
+              <span>{op}</span>
+            </label>
+          ))}
+        </div>
+
+        <div className="field-row">
+          <button className="btn sm" onClick={() => moveNote(mutate, select, id, -1)}>
+            ↑ Earlier
+          </button>
+          <button className="btn sm" onClick={() => moveNote(mutate, select, id, 1)}>
+            ↓ Later
+          </button>
+          <button
+            className="btn sm danger"
+            onClick={() => {
+              mutate((d) => removeNote(d, id))
+              select(null)
+            }}
+          >
+            Delete
+          </button>
+        </div>
+        <div className="field-row">
+          <ShowInView view="data" label="Show in Data" />
         </div>
       </div>
     </section>
@@ -1236,4 +1498,25 @@ function TablePanel({ name }: { name: string }) {
   const table = doc.tables.find((t) => t.name === name)
   if (!table) return <EmptyState />
   return <TableCard table={table} />
+}
+
+/**
+ * A cross-link to another view, which brings it forward but never opens it —
+ * views open from the explorer only. Disabled while the view is closed, with a
+ * title saying where to go, rather than offering a click that does nothing.
+ */
+function ShowInView({ view, label }: { view: ViewKind; label: string }) {
+  const id = usePanels((s) => makeDocId(s.projectId, view))
+  const open = usePanels((s) => paneIds(s.root).includes(id))
+  const focusDoc = usePanels((s) => s.focusDoc)
+  return (
+    <button
+      className="btn sm"
+      onClick={() => focusDoc(id)}
+      disabled={!open}
+      title={open ? undefined : `${shortLabelOf(id)} is closed — open it from the explorer`}
+    >
+      {label}
+    </button>
+  )
 }

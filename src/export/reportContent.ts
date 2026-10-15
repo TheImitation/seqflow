@@ -1,5 +1,6 @@
 import type { ArchGraph } from '../dsl/architecture'
 import {
+  CRUD_OPS,
   isDatabaseKind,
   type DataModelField,
   type DatabaseTable,
@@ -8,6 +9,14 @@ import {
 import { buildCoverage, danglingContractRefs, type ResponseState } from '../dsl/coverage'
 import { enumerateOutcomes } from '../dsl/outcomes'
 import { inferSchemaGraph } from '../dsl/schema'
+import { deriveLifecycles, shortStep, stepNumber } from '../dsl/states'
+import {
+  deriveAccess,
+  GAP_TEXT,
+  payloadText,
+  type Operation,
+  type Published,
+} from '../dsl/crud'
 import type { ParseIssue } from '../dsl/parser'
 import { KIND_LABEL } from '../render/aws-icons/labels'
 import { STATUS_BY_CODE } from '../contracts/unhappyPathRules'
@@ -41,6 +50,7 @@ export type SectionId =
   | 'outcomes'
   | 'coverage'
   | 'data'
+  | 'access'
   | 'tickets'
 
 export const ALL_SECTIONS: SectionId[] = [
@@ -50,6 +60,7 @@ export const ALL_SECTIONS: SectionId[] = [
   'outcomes',
   'coverage',
   'data',
+  'access',
   'tickets',
 ]
 
@@ -60,6 +71,7 @@ export const SECTION_LABEL: Record<SectionId, string> = {
   outcomes: 'Outcomes',
   coverage: 'Failure coverage',
   data: 'Data and contracts',
+  access: 'Data access',
   tickets: 'Delivery tickets',
 }
 
@@ -70,6 +82,7 @@ export const SECTION_HINT: Record<SectionId, string> = {
   outcomes: 'Every distinct path through the flow',
   coverage: 'Which declared failures are modelled, and the gaps',
   data: 'Schema diagram, table columns, contract definitions',
+  access: 'Per operation: what it publishes, and every table it creates, reads, updates or deletes',
   tickets: 'BDD tickets per story and microservice, happy and unhappy criteria',
 }
 
@@ -157,6 +170,7 @@ export function buildReport(input: ReportInput): ReportDocument {
   if (wanted.has('outcomes')) pushOutcomes(blocks, input)
   if (wanted.has('coverage')) pushCoverage(blocks, input, stats)
   if (wanted.has('data')) pushData(blocks, input, captured)
+  if (wanted.has('access')) pushAccess(blocks, input)
   if (wanted.has('tickets')) pushTickets(blocks, input)
 
   return { title, subtitle: 'Architecture design review', byline: byline(input), blocks, stats }
@@ -441,19 +455,149 @@ function pushSequence(
     })
   }
 
-  if (doc.notes.length) {
+  const prose = doc.notes.filter((n) => !n.state && !n.data)
+  if (prose.length) {
     blocks.push({ kind: 'heading', level: 2, text: 'Annotations' })
     blocks.push({
       kind: 'para',
-      text: `${count(doc.notes.length, 'note')} on the diagram, quoted as written.`,
+      text: `${count(prose.length, 'note')} on the diagram, quoted as written.`,
     })
     blocks.push({
       kind: 'bullets',
-      items: doc.notes.map(
+      items: prose.map(
         (n) => `${n.over.map((id) => labelOf(doc, id)).join(', ')} — ${n.text}`,
       ),
     })
   }
+
+  pushDataStates(blocks, doc)
+}
+
+/**
+ * The lifecycles the States view draws, as a table a reviewer can read
+ * without the app: every state each entity can be in, and the gaps — values
+ * the schema declares that nothing reaches, and states a step depends on that
+ * nothing produces.
+ */
+function pushDataStates(blocks: ReportBlock[], doc: SequenceDoc): void {
+  const lifecycles = deriveLifecycles(doc)
+  if (!lifecycles.length) return
+
+  blocks.push({ kind: 'heading', level: 2, text: 'Data states' })
+  blocks.push({
+    kind: 'para',
+    text:
+      `${count(doc.notes.filter((n) => n.state).length, 'state line')} pin ` +
+      `${count(lifecycles.length, 'entity')} to a value at a point in the sequence. ` +
+      'Transitions are only those a line states; nothing is inferred from document order.',
+  })
+  blocks.push({
+    kind: 'table',
+    caption: 'Lifecycles',
+    head: ['Entity', 'States', 'Transitions', 'Gaps'],
+    rows: lifecycles.map((l) => [
+      l.entity.key,
+      l.states
+        .filter((s) => s.entered)
+        .map((s) => `${s.name}${s.failure ? ' (failure)' : s.final ? ' (final)' : ''}`)
+        .join(', ') || '—',
+      String(l.edges.length),
+      String(l.unreached.length + l.unmet.length || '—'),
+    ]),
+  })
+
+  const gaps = lifecycles.flatMap((l) => [
+    ...l.unmet.map((name) => `${l.entity.key}: a step needs ${name}, and nothing moves it there.`),
+    ...l.unreached
+      .filter((name) => !l.unmet.includes(name))
+      .map((name) => `${l.entity.key}: ${name} is declared and never reached.`),
+  ])
+  if (gaps.length) blocks.push({ kind: 'bullets', items: gaps })
+}
+
+/* -------------------------------------------------------------- data access */
+
+/**
+ * What the Data view shows, read two ways a reviewer needs: by operation —
+ * what it publishes and every table it touches — and by table — which
+ * operations create, read, update and delete it. Built from `Data` lines only;
+ * a step with none is absent rather than guessed at.
+ */
+function pushAccess(blocks: ReportBlock[], input: ReportInput): void {
+  const { doc } = input
+  blocks.push({ kind: 'heading', level: 1, text: SECTION_LABEL.access })
+
+  const matrix = deriveAccess(doc)
+  if (!matrix.lineCount) {
+    blocks.push({
+      kind: 'callout',
+      tone: 'note',
+      text:
+        'No step records its data access yet. Add `Data <table>: create, read, update, delete` ' +
+        'lines under the steps that touch a table and this section lists them.',
+    })
+    return
+  }
+
+  const touched = matrix.tables.filter((t) => !t.gaps.includes('untouched'))
+  blocks.push({
+    kind: 'para',
+    text:
+      `${count(matrix.lineCount, 'data line')} record what ${count(matrix.operations.length, 'operation')} ` +
+      `do to ${count(touched.length, 'table')}` +
+      (matrix.tables.length > touched.length ? ` of the ${matrix.tables.length} declared` : '') +
+      '. An operation is the contracted step a line follows; a reply is credited to the request it answers.',
+  })
+
+  blocks.push({ kind: 'heading', level: 2, text: 'By operation' })
+  blocks.push({
+    kind: 'table',
+    caption: 'What each operation publishes, and the tables it impacts',
+    head: ['Step', 'Operation', 'Publishes', 'Tables impacted'],
+    rows: matrix.operations.map((op) => [
+      stepNumber(op.message) ?? '—',
+      operationName(op) + (op.isUnhappy ? ' (failure path)' : ''),
+      publishedText(op.published),
+      [...op.tables].map(([table, ops]) => `${table} (${ops.join(', ')})`).join('; '),
+    ]),
+  })
+
+  blocks.push({ kind: 'heading', level: 2, text: 'By table' })
+  blocks.push({
+    kind: 'table',
+    caption: 'Which operations create, read, update and delete each table',
+    head: ['Table', ...CRUD_OPS.map((op) => op[0].toUpperCase() + op.slice(1))],
+    rows: matrix.tables.map((t) => [
+      t.table,
+      ...CRUD_OPS.map((op) => t.by[op].map(operationName).join(', ') || '—'),
+    ]),
+  })
+
+  const gaps = matrix.tables.flatMap((t) => t.gaps.map((gap) => `${t.table}: ${GAP_TEXT[gap]}.`))
+  if (gaps.length) blocks.push({ kind: 'bullets', items: gaps })
+}
+
+function operationName(op: Operation): string {
+  return op.message?.contractRef ?? (op.message ? shortStep(op.message.label, 60) : 'Before any step')
+}
+
+/** "Sends CampaignCreate {title, …}; returns 201 Campaign {…}; 2 failure responses". */
+function publishedText(published: Published | undefined): string {
+  if (!published) return 'No contract'
+  const parts: string[] = []
+  if (published.request) parts.push(`Sends ${payloadText(published.request)}`)
+  const happy = published.responses.filter((r) => r.isHappyPath)
+  if (happy.length) {
+    parts.push(
+      `returns ${happy
+        .map((r) => (r.payload ? `${r.code} ${payloadText(r.payload)}` : `${r.code} ${r.label}`.trim()))
+        .join(' or ')}`,
+    )
+  }
+  const failures = published.responses.length - happy.length
+  if (failures) parts.push(count(failures, 'failure response'))
+  const text = parts.join('; ')
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : 'No body'
 }
 
 /* ----------------------------------------------------------------- outcomes */

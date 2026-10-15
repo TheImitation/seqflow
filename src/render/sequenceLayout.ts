@@ -18,6 +18,8 @@ export const SEQ = {
   gapBelowHead: 30,
   rowH: 56,
   noteH: 50,
+  /** A state line is one short phrase, so it takes less room than prose. */
+  stateH: 38,
   blockHeader: 30,
   blockPadBottom: 14,
   elseH: 28,
@@ -27,6 +29,16 @@ export const SEQ = {
   laneMax: 280,
   bottomPad: 44,
   charW: 7.0,
+  /**
+   * A prose note wraps rather than stretches: past these widths it grows
+   * taller instead, so a long note no longer runs off the canvas. A note over
+   * several lanes may still be as wide as the lanes it spans.
+   */
+  noteMaxW: 560,
+  noteSideMaxW: 320,
+  /** Average advance of the 11px note font — what fits on one line. */
+  noteCharW: 5.9,
+  noteLineH: 15,
 } as const
 
 /* ------------------------------------------------------------------- types */
@@ -65,6 +77,10 @@ export interface NoteLayout {
   y: number
   w: number
   h: number
+  /** The text as drawn, one entry per line. A state line is always one. */
+  lines: string[]
+  /** Sits on a failure branch — only drawn differently for a state line. */
+  isUnhappy: boolean
 }
 
 export interface BlockDivider {
@@ -203,6 +219,30 @@ export function layoutSequence(doc: SequenceDoc): SequenceLayout {
         continue
       }
 
+      if (node.kind === 'note' && (node.note.state || node.note.data)) {
+        // A pill on the lane of the table it is about — the UML state
+        // invariant — or across the middle when the entity is not a table.
+        // A data line is the same shape: one table, one short phrase.
+        const n = node.note
+        const xs = n.over.map(laneX)
+        const nw = Math.max(96, n.text.length * SEQ.charW * 0.9 + 28)
+        const cx = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : width / 2
+        const nx = clamp(cx - nw / 2, 8, Math.max(8, width - nw - 8))
+        notes.push({
+          noteId: n.id,
+          note: n,
+          x: nx,
+          y: y + 6,
+          w: nw,
+          h: SEQ.stateH - 12,
+          lines: [n.text],
+          isUnhappy: messageIsOnUnhappyPath(doc, n),
+        })
+        touch(...n.over)
+        y += SEQ.stateH
+        continue
+      }
+
       if (node.kind === 'note') {
         const n = node.note
         const ids = n.over.length ? n.over : []
@@ -213,21 +253,34 @@ export function layoutSequence(doc: SequenceDoc): SequenceLayout {
           nx = SEQ.marginX
           nw = Math.min(320, width - SEQ.marginX * 2)
         } else if (n.placement === 'left') {
-          nw = Math.max(140, n.text.length * SEQ.charW + 24)
+          nw = clamp(n.text.length * SEQ.charW + 24, 140, SEQ.noteSideMaxW)
           nx = Math.min(...xs) - nw - 12
         } else if (n.placement === 'right') {
-          nw = Math.max(140, n.text.length * SEQ.charW + 24)
+          nw = clamp(n.text.length * SEQ.charW + 24, 140, SEQ.noteSideMaxW)
           nx = Math.max(...xs) + 12
         } else {
           const lo = Math.min(...xs)
           const hi = Math.max(...xs)
-          nw = Math.max(hi - lo + 120, n.text.length * SEQ.charW + 28)
+          nw = Math.max(hi - lo + 120, Math.min(n.text.length * SEQ.charW + 28, SEQ.noteMaxW))
           nx = (lo + hi) / 2 - nw / 2
         }
+        // Never wider than the diagram, or the clamp below cannot hold it.
+        nw = Math.min(nw, Math.max(140, width - 16))
         nx = clamp(nx, 8, Math.max(8, width - nw - 8))
-        notes.push({ noteId: n.id, note: n, x: nx, y: y + 6, w: nw, h: SEQ.noteH - 12 })
+        const lines = wrapNoteText(n.text, Math.floor((nw - 16) / SEQ.noteCharW))
+        const extra = (lines.length - 1) * SEQ.noteLineH
+        notes.push({
+          noteId: n.id,
+          note: n,
+          x: nx,
+          y: y + 6,
+          w: nw,
+          h: SEQ.noteH - 12 + extra,
+          lines,
+          isUnhappy: false,
+        })
         touch(...ids)
-        y += SEQ.noteH
+        y += SEQ.noteH + extra
         continue
       }
 
@@ -381,6 +434,36 @@ export function slotAtY(layout: SequenceLayout, y: number): InsertSlot | undefin
 
 export function clamp(n: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, n))
+}
+
+/**
+ * Greedy word wrap to at most `max` characters a line. A word longer than a
+ * whole line — an identifier, a URL — is split rather than left to overflow,
+ * since an SVG `<text>` never wraps on its own.
+ */
+export function wrapNoteText(text: string, max: number): string[] {
+  const width = Math.max(1, max)
+  const lines: string[] = []
+  let line = ''
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    let rest = word
+    while (rest.length > width) {
+      if (line) {
+        lines.push(line)
+        line = ''
+      }
+      lines.push(rest.slice(0, width))
+      rest = rest.slice(width)
+    }
+    if (!line) line = rest
+    else if (line.length + 1 + rest.length <= width) line += ` ${rest}`
+    else {
+      lines.push(line)
+      line = rest
+    }
+  }
+  if (line || !lines.length) lines.push(line)
+  return lines
 }
 
 /** Nearest lane to an x coordinate — used when dropping a dragged arrow end. */

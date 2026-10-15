@@ -46,6 +46,18 @@ Mark a branch or block as a failure path with a trailing \`(unhappy)\`:
     Queue->>DLQ: Move to dead-letter queue
   end
 
+# Data states (optional, only when tables are declared and the request is about lifecycle)
+
+Pin an entity to a value at a point in the sequence, straight after the step that causes it:
+
+  State applicants: -> processing                      created here
+  State applicants: processing -> ready_for_analysis   moved by the step before
+  State campaigns: analysed                            a precondition the step relies on
+
+The entity is a table name (meaning its \`status\` column) or \`table.column\`; every value must be one
+the column's enum declares. Use the explicit \`from -> to\` form whenever the line follows a different
+journey than the one that last changed the entity.
+
 # Contracts (optional, only when the request calls for request/response detail)
 
 Declare models and contracts AFTER the diagram, at column 0, and reference a contract from an

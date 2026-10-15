@@ -1,21 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
-import { shortLabelOf, shortcutOf, slotOrder } from '../state/docId'
+import { TOOL_IDS, shortLabelOf, shortcutOf } from '../state/docId'
 import { isBackgroundTab, paneIds, usePanels } from '../state/panels'
 
 /**
- * Every panel in one place, so nothing can be hidden past finding again.
+ * Workspace chrome: the tools, the explorer, the minimap and the layout.
  *
- * The list is the open project's four documents plus the inspector, in
- * canonical order — `slotOrder` rather than a constant, because which documents
- * exist depends on which project is open.
+ * Views are deliberately not listed. A view opens from the explorer and from
+ * nowhere else, so the one way in is the one that is always on screen; the
+ * explorer row here is how that column comes back if it has been closed.
  *
- * A row means `reach`, the same as its ⌘ key: a pane behind another tab comes
- * forward rather than closing, which is what someone clicking a half-filled
- * mark is asking for.
+ * A tool row means `reach`, the same as its ⌘ key: a pane behind another tab
+ * comes forward rather than closing, which is what someone clicking a
+ * half-filled mark is asking for.
  */
 export function ViewMenu() {
   const root = usePanels((s) => s.root)
-  const projectId = usePanels((s) => s.projectId)
   const reach = usePanels((s) => s.reach)
   const resetLayout = usePanels((s) => s.resetLayout)
   const minimap = usePanels((s) => s.minimap)
@@ -45,8 +44,8 @@ export function ViewMenu() {
 
       {open && (
         <div className="menu" role="menu">
-          <div className="group-label">Panels</div>
-          {slotOrder(projectId).map((id) => {
+          <div className="group-label">Tools</div>
+          {TOOL_IDS.map((id) => {
             const on = onScreen.has(id)
             const behind = on && isBackgroundTab(root, id)
             const last = on && onlyPane

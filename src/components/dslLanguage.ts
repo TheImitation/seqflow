@@ -12,18 +12,29 @@ const ARROW = /^(-->>|--x|--\)|-->|->>|-x|-\)|->)/
 const STATUS = /^[1-5]\d{2}\b/
 
 /** Minimal stream tokenizer — the grammar is small enough not to need a parser. */
-export const dslLanguage = StreamLanguage.define<{ afterColon: boolean }>({
+export const dslLanguage = StreamLanguage.define<{ afterColon: boolean; stateLine: boolean }>({
   name: 'seqflow',
-  startState: () => ({ afterColon: false }),
+  startState: () => ({ afterColon: false, stateLine: false }),
 
   token(stream, state) {
     if (stream.sol()) {
       state.afterColon = false
+      state.stateLine = false
       stream.eatSpace()
       if (stream.eol()) return null
     }
 
     if (stream.match(/^(%%|\/\/|#).*$/)) return 'comment'
+
+    // A state line's body is values and an arrow, not a free-text label; a
+    // data line's is operation words, highlighted the same way.
+    if (state.afterColon && state.stateLine) {
+      if (stream.eatSpace()) return null
+      if (stream.match(/^->/)) return 'operator'
+      if (stream.match(/^[\w-]+/)) return 'atom'
+      stream.next()
+      return null
+    }
 
     // Everything after the `:` of a message is free-text label.
     if (state.afterColon) {
@@ -34,6 +45,12 @@ export const dslLanguage = StreamLanguage.define<{ afterColon: boolean }>({
     }
 
     if (stream.match(/^Note\b/i)) return 'keyword'
+    if (stream.sol() || stream.string.slice(0, stream.start).trim() === '') {
+      if (stream.match(/^(State|Data)(?=\s+[A-Za-z_][\w.-]*\s*:)/i)) {
+        state.stateLine = true
+        return 'keyword'
+      }
+    }
     if (stream.match(DECL)) return 'definitionKeyword'
     if (stream.match(CONTRACT_KEY, false)) {
       stream.match(/^\w+/)
@@ -74,6 +91,7 @@ const highlight = HighlightStyle.define([
   { tag: t.meta, color: '#e3a44a', fontWeight: '600' },
   { tag: t.invalid, color: '#e3a44a', fontStyle: 'italic' },
   { tag: t.number, color: '#79c0ff' },
+  { tag: t.atom, color: '#9fd0ff', fontWeight: '600' },
   { tag: t.string, color: '#c9d5e6' },
   { tag: t.variableName, color: '#58a6ff' },
   { tag: t.bracket, color: '#7d8da5' },

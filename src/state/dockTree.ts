@@ -75,7 +75,7 @@ const defaultMinPx: MinPxOf = () => DEFAULT_MIN_PANE_PX
 export function minWidthOf(panes: PaneId[], minPxOf: MinPxOf = defaultMinPx): number {
   return Math.max(...panes.map(minPxOf))
 }
-/** Height of the tab strip drawn above a leaf that holds more than one pane. */
+/** Height of the tab strip drawn above every leaf, the way an editor group has one. */
 export const TAB_BAR_PX = 28
 /** How much of a slot each edge drop-band covers; the rest is the centre. */
 export const EDGE_BAND = 0.22
@@ -448,9 +448,8 @@ export interface LeafBox {
   rect: Rect
   panes: PaneId[]
   active: PaneId
-  /** Where the pane content goes: the slot minus the tab strip, if any. */
+  /** Where the pane content goes: the slot minus its tab strip. */
   content: Rect
-  hasTabs: boolean
 }
 
 export interface SplitterBox {
@@ -489,11 +488,16 @@ export function computeLayout(
 
   const walk = (node: DockNode, path: DockPath, rect: Rect): void => {
     if (node.type === 'leaf') {
-      const hasTabs = node.panes.length > 1
-      const content = hasTabs
-        ? { x: rect.x, y: rect.y + TAB_BAR_PX, w: rect.w, h: Math.max(0, rect.h - TAB_BAR_PX) }
-        : rect
-      leaves.push({ path, rect, panes: node.panes, active: node.active, content, hasTabs })
+      // Every slot has a strip, even with one tab in it — VS Code's editor
+      // groups do the same, and it is what gives a lone pane its × and its
+      // drag handle in the same place as everyone else's.
+      const content = {
+        x: rect.x,
+        y: rect.y + TAB_BAR_PX,
+        w: rect.w,
+        h: Math.max(0, rect.h - TAB_BAR_PX),
+      }
+      leaves.push({ path, rect, panes: node.panes, active: node.active, content })
       for (const pane of node.panes) panes.set(pane, content)
       return
     }
@@ -616,6 +620,10 @@ export interface DropTarget {
  * Which slot and which of its five zones the pointer is over. Edge bands take
  * `EDGE_BAND` of the slot on each side; whichever edge the pointer is nearest
  * wins, and the middle is a centre (tab) drop.
+ *
+ * The tab strip itself is always a centre drop, whatever the edge bands say:
+ * dropping a tab among other tabs means "put it with these", as it does in an
+ * editor, and would otherwise read as a split along the top edge.
  */
 export function dropTargetAt(x: number, y: number, leaves: LeafBox[]): DropTarget | null {
   // Last match wins, so a leaf drawn later (nested deeper) takes precedence on
@@ -626,6 +634,7 @@ export function dropTargetAt(x: number, y: number, leaves: LeafBox[]): DropTarge
     if (x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h) hit = box
   }
   if (!hit || hit.rect.w <= 0 || hit.rect.h <= 0) return null
+  if (y <= hit.rect.y + TAB_BAR_PX) return { path: hit.path, zone: 'center' }
 
   const fx = (x - hit.rect.x) / hit.rect.w
   const fy = (y - hit.rect.y) / hit.rect.h

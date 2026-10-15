@@ -5,7 +5,7 @@ import { toDrawio } from '../export/toDrawio'
 import { toMermaid } from '../export/toMermaid'
 import { toOpenApi } from '../export/toOpenApi'
 import { toPlantUML } from '../export/toPlantUML'
-import { downloadBlob, downloadText, svgToPngBlob, svgToString } from '../export/snapshot'
+import { downloadBlob, downloadText, svgToRasterBlob, svgToString } from '../export/snapshot'
 import { ReportDialog } from './ReportDialog'
 import { projectToJson } from '../persist/db'
 import { useStore } from '../state/store'
@@ -75,6 +75,17 @@ const FORMATS: Format[] = [
   },
 ]
 
+/** The views drawn as one `<svg>` — what can be snapshotted as an image. */
+const IMAGE_VIEWS = {
+  seq: { label: 'Sequence', selector: '.seq-svg', file: 'sequence' },
+  arch: { label: 'Architecture', selector: '.arch-svg', file: 'architecture' },
+  schema: { label: 'Schema', selector: '.schema-svg', file: 'schema' },
+} as const
+type ImageView = keyof typeof IMAGE_VIEWS
+
+const IMAGE_FORMATS = ['svg', 'png', 'jpeg'] as const
+type ImageFormat = (typeof IMAGE_FORMATS)[number]
+
 export function ExportMenu({ onToast }: { onToast: (m: string) => void }) {
   const doc = useStore((s) => s.doc)
   const text = useStore((s) => s.text)
@@ -94,18 +105,19 @@ export function ExportMenu({ onToast }: { onToast: (m: string) => void }) {
 
   const [report, setReport] = useState(false)
 
-  const snapshot = async (which: 'seq' | 'arch', as: 'svg' | 'png') => {
-    const svg = document.querySelector<SVGSVGElement>(which === 'seq' ? '.seq-svg' : '.arch-svg')
+  const snapshot = async (which: ImageView, as: ImageFormat) => {
+    const { selector, file } = IMAGE_VIEWS[which]
+    const svg = document.querySelector<SVGSVGElement>(selector)
     if (!svg) {
       onToast('That diagram is not on screen right now.')
       return
     }
-    const name = `seqflow-${which === 'seq' ? 'sequence' : 'architecture'}`
+    const name = `seqflow-${file}`
     try {
       if (as === 'svg') {
         downloadText(svgToString(svg), `${name}.svg`, 'image/svg+xml')
       } else {
-        downloadBlob(await svgToPngBlob(svg), `${name}.png`)
+        downloadBlob(await svgToRasterBlob(svg, `image/${as}`), `${name}.${as}`)
       }
       onToast(`Saved ${name}.${as}`)
     } catch (error) {
@@ -142,18 +154,13 @@ export function ExportMenu({ onToast }: { onToast: (m: string) => void }) {
 
           <div className="divider" />
           <div className="group-label">Image</div>
-          <button onClick={() => void snapshot('seq', 'svg')}>
-            Sequence <small>.svg</small>
-          </button>
-          <button onClick={() => void snapshot('seq', 'png')}>
-            Sequence <small>.png</small>
-          </button>
-          <button onClick={() => void snapshot('arch', 'svg')}>
-            Architecture <small>.svg</small>
-          </button>
-          <button onClick={() => void snapshot('arch', 'png')}>
-            Architecture <small>.png</small>
-          </button>
+          {(Object.keys(IMAGE_VIEWS) as ImageView[]).flatMap((which) =>
+            IMAGE_FORMATS.map((as) => (
+              <button key={`${which}-${as}`} onClick={() => void snapshot(which, as)}>
+                {IMAGE_VIEWS[which].label} <small>.{as}</small>
+              </button>
+            )),
+          )}
 
           <div className="divider" />
           <div className="group-label">Report</div>

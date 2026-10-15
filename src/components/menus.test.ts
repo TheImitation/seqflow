@@ -9,6 +9,7 @@ import {
   arrowMenu,
   blockMenu,
   canvasMenu,
+  noteMenu,
   participantMenu,
   type MenuDeps,
 } from './menus'
@@ -71,7 +72,7 @@ function harness(src = SRC) {
     playFrom: vi.fn(),
     setBranchChoice: vi.fn(),
     suggestFor: vi.fn(),
-    openView: vi.fn(),
+    revealView: vi.fn(),
     range: null,
   }
 
@@ -306,12 +307,12 @@ describe('participant menu', () => {
     // behind another tab, which made the item look broken.
     const h = harness()
     find(participantMenu(h.deps, 'APIGW', { reveal: true }), 'Reveal in sequence').onSelect!()
-    expect(h.deps.openView).toHaveBeenCalledWith('sequence')
+    expect(h.deps.revealView).toHaveBeenCalledWith('sequence')
     expect(h.selected.at(-1)).toMatchObject({ type: 'message' })
 
     const edge = harness()
     find(archEdgeMenu(edge.deps, 'Client', 'APIGW'), 'Reveal in sequence').onSelect!()
-    expect(edge.deps.openView).toHaveBeenCalledWith('sequence')
+    expect(edge.deps.revealView).toHaveBeenCalledWith('sequence')
   })
 })
 
@@ -442,5 +443,100 @@ describe('activeRange', () => {
       hi: alt.endOrder,
       count: 2,
     })
+  })
+})
+
+/* ----------------------------------------------------------------- states */
+
+describe('record a state', () => {
+  const FLOW = `sequenceDiagram
+  participant Pre
+  participant RDS : aws:rds
+
+  Pre->>RDS: Store
+  Pre->>RDS: Flag
+  alt clean
+    RDS-->>Pre: ok
+  else broken (unhappy)
+    RDS-->>Pre: failed
+  end
+
+table uploads @RDS {
+  status: enum[processing,ready,failed] required
+}
+`
+  const record = (h: ReturnType<typeof harness>, step: string) =>
+    find(arrowMenu(h.deps, messageBy(h.doc, step)), 'Record a state after')
+
+  it('offers every table with an enum status column, and each of its values', () => {
+    const item = record(harness(FLOW), 'Store')
+    expect(item.items!.map((i) => i.label)).toEqual(['uploads'])
+    expect(item.items![0].items!.map((i) => i.label)).toEqual(['processing', 'ready', 'failed'])
+  })
+
+  it('writes a creation when nothing holds a value yet, and selects it', () => {
+    const h = harness(FLOW)
+    const values = record(h, 'Store').items![0].items!
+    expect(values[0].hint).toBe('created')
+    values[0].onSelect!()
+    expect(h.text).toContain('Pre->>RDS: Store\n  State uploads: -> processing\n  Pre->>RDS: Flag')
+    expect(h.selected.at(-1)).toMatchObject({ type: 'note' })
+  })
+
+  it('writes a move from whatever the walk reaching the arrow already has', () => {
+    const first = harness(FLOW)
+    record(first, 'Store').items![0].items![0].onSelect!()
+
+    const h = harness(first.text)
+    const uploads = record(h, 'Flag').items![0]
+    expect(uploads.hint).toBe('is processing')
+    const ready = uploads.items!.find((i) => i.label === 'ready')!
+    const same = uploads.items!.find((i) => i.label === 'processing')!
+    expect([ready.hint, same.hint, same.checked]).toEqual(['from processing', 'requires', true])
+
+    ready.onSelect!()
+    expect(h.text).toContain('State uploads: processing -> ready')
+  })
+
+  it('writes the line inside the branch the arrow is in', () => {
+    const h = harness(FLOW)
+    record(h, 'failed').items![0].items!.find((i) => i.label === 'failed')!.onSelect!()
+    expect(h.text).toContain('    RDS-->>Pre: failed\n    State uploads: -> failed\n  end')
+  })
+
+  it('goes below the lines the step already has, and moves from what they leave', () => {
+    const h = harness(FLOW.replace('  Pre->>RDS: Flag', '  State uploads: -> processing\n  Pre->>RDS: Flag'))
+    const uploads = record(h, 'Store').items![0]
+    expect(uploads.hint).toBe('is processing')
+    uploads.items!.find((i) => i.label === 'ready')!.onSelect!()
+    expect(h.text).toContain(
+      'Pre->>RDS: Store\n  State uploads: -> processing\n  State uploads: processing -> ready\n',
+    )
+  })
+
+  it('keeps a moved state line selected, though moving renumbers it', () => {
+    const h = harness(
+      FLOW.replace('  Pre->>RDS: Flag', '  State uploads: -> processing\n  State uploads: processing -> ready\n  Pre->>RDS: Flag'),
+    )
+    const first = h.doc.notes.find((n) => n.state?.to === 'processing')!
+    find(noteMenu(h.deps, first.id), 'Move later').onSelect!()
+    const picked = h.selected.at(-1) as { id: string }
+    expect(h.doc.notes.find((n) => n.id === picked.id)?.state?.to).toBe('processing')
+    expect(picked.id).not.toBe(first.id)
+  })
+
+  it('is disabled when there is nothing to record a state of', () => {
+    const item = record(harness(), 'CreateOrder')
+    expect(item.disabled).toBe(true)
+    expect(item.hint).toBe('no status columns')
+  })
+
+  it('names a state line as one in its own menu', () => {
+    const h = harness(`${FLOW}`.replace('  Pre->>RDS: Flag', '  State uploads: -> processing\n  Pre->>RDS: Flag'))
+    const note = h.doc.notes.find((n) => n.state)!
+    const menu = noteMenu(h.deps, note.id)
+    expect(find(menu, 'Delete state line').danger).toBe(true)
+    find(menu, 'Show in States').onSelect!()
+    expect(h.deps.revealView).toHaveBeenCalledWith('states')
   })
 })

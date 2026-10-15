@@ -119,14 +119,29 @@ function Row({
   onClose: () => void
 }) {
   const row = useRef<HTMLButtonElement | null>(null)
-  const [flip, setFlip] = useState(false)
+  const sub = useRef<HTMLDivElement | null>(null)
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null)
   const [activeSub, setActiveSub] = useState<string | null>(null)
   const [openGrandchild, setOpenGrandchild] = useState<string | null>(null)
 
+  /**
+   * A submenu is fixed-position, placed from its row, rather than absolutely
+   * positioned inside its parent. A submenu scrolls when it is taller than the
+   * window, and a scroll box clips everything positioned inside it — which is
+   * how a third level (Change kind ▸ Compute ▸ …) used to open invisibly.
+   * Measured after render so it can flip left off the right edge and up off
+   * the bottom one.
+   */
   useLayoutEffect(() => {
-    if (!subOpen || !row.current) return
+    if (!subOpen || !row.current || !sub.current) return
     const r = row.current.getBoundingClientRect()
-    setFlip(r.right + 230 > window.innerWidth)
+    const { width, height } = sub.current.getBoundingClientRect()
+    const right = r.right + 2
+    const left = right + width + MARGIN > window.innerWidth ? r.left - width - 2 : right
+    setPlace({
+      left: Math.max(MARGIN, left),
+      top: Math.max(MARGIN, Math.min(r.top - 5, window.innerHeight - height - MARGIN)),
+    })
   }, [subOpen])
 
   const hasSub = !!item.items?.length
@@ -159,7 +174,13 @@ function Row({
       </button>
 
       {hasSub && subOpen && (
-        <div className={`ctx-menu ctx-sub${flip ? ' flip' : ''}`} role="menu">
+        <div
+          ref={sub}
+          className="ctx-menu ctx-sub"
+          role="menu"
+          // Hidden for the one frame before it has been measured.
+          style={place ?? { left: 0, top: 0, visibility: 'hidden' }}
+        >
           {/* Recursive, so a group can open a group — 40-odd participant kinds
               are only navigable two levels deep. */}
           {item.items!.map((sub) => (

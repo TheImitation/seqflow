@@ -20,6 +20,7 @@ import {
   defaultTree,
   describeForRestore,
   findPane,
+  insertPane,
   mapPanes,
   migrate,
   movePane,
@@ -92,11 +93,30 @@ interface Persisted {
   minimap: boolean
 }
 
+/**
+ * The four working views side by side, as they always were, with States and
+ * Data as tabs behind Schema. All three are read-only projections of the DSL,
+ * so they share a slot well, and more columns would squeeze every other pane
+ * on a laptop.
+ */
+function defaultRoot(projectId: string): DockNode {
+  const behind = [makeDocId(projectId, 'states'), makeDocId(projectId, 'data')]
+  const schema = makeDocId(projectId, 'schema')
+  let tree = defaultTree(
+    docIdsOf(projectId).filter((id) => !behind.includes(id)),
+    'inspector',
+  )
+  const home = findPane(tree, schema)
+  if (!home) return tree
+  for (const id of behind) tree = insertPane(tree, id, home.path, 'center')
+  return setActiveTab(tree, home.path, schema)
+}
+
 function defaults(projectId = PENDING_PROJECT_ID): Persisted {
   return {
     version: 2,
     projectId,
-    root: defaultTree(docIdsOf(projectId), 'inspector'),
+    root: defaultRoot(projectId),
     closed: [],
     expanded: [projectId],
     activeId: makeDocId(projectId, 'dsl'),
@@ -106,12 +126,12 @@ function defaults(projectId = PENDING_PROJECT_ID): Persisted {
 }
 
 /**
- * Put a loaded tree into a consistent state: a rail for every slot that is not
- * on screen, and no stale entry for one that is.
+ * Put a loaded tree into a consistent state: a restore position for every slot
+ * that is not on screen, and no stale entry for one that is.
  *
  * The "every slot this build knows" pass matters more than it did: a layout
- * saved before a view existed has never heard of it, and without a rail there
- * would be no way to reach it at all.
+ * saved before a view existed has never heard of it, and opening it from the
+ * explorer then needs somewhere to put it.
  */
 function settle(projectId: string, root: DockNode, saved: Partial<Persisted>): Persisted {
   const open = new Set(paneIds(root))
@@ -222,8 +242,8 @@ interface PanelStore extends Persisted {
    * A pane has three states, so a plain toggle misfires in one of them: a pane
    * that is open but behind another tab would be *closed* by a press meant to
    * look at it. So closed opens, a background tab comes to the front, and only
-   * a pane that is already showing closes. The ⌘ keys and the View menu both
-   * mean this, and used to disagree about it.
+   * a pane that is already showing closes. Only tools are reached this way —
+   * ⌘B and the View menu's Inspector row — since views open from the explorer.
    */
   reach: (id: SlotId) => void
   /** Move `delta`, a fraction of that split's own extent, across a boundary. */
@@ -246,8 +266,20 @@ interface PanelStore extends Persisted {
    * implies and the reason `mapPanes` exists.
    */
   rebaseTo: (projectId: string) => void
-  /** Open a document, or bring it forward if it already has a tab. */
+  /**
+   * Open a document, or bring it forward if it already has a tab.
+   *
+   * The explorer is the only control that calls this for a view: opening a
+   * view anywhere else would give it two ways in, and the explorer is the one
+   * that is always on screen.
+   */
   openDoc: (id: SlotId) => void
+  /**
+   * Bring a document forward **only if it already has a tab**, and say whether
+   * it did. What cross-links ("Reveal in sequence", "Show in States") use: they
+   * navigate between open views but never open one themselves.
+   */
+  focusDoc: (id: SlotId) => boolean
   /** Expand or collapse a project's files in the explorer. */
   toggleProject: (projectId: string) => void
   /** Open a document *and* make sure the explorer is showing it. */
@@ -420,6 +452,12 @@ export const usePanels = create<PanelStore>((set, get) => ({
       persist(next)
       return next
     })
+  },
+
+  focusDoc: (id) => {
+    if (!findPane(get().root, id)) return false
+    get().openDoc(id)
+    return true
   },
 
   toggleProject: (projectId) =>

@@ -61,7 +61,7 @@ describe('buildExplorerTree', () => {
     expect(rows.every((r) => r.kind === 'project' && r.depth === 0)).toBe(true)
   })
 
-  it('adds the four files under an expanded project', () => {
+  it('adds the six files under an expanded project', () => {
     const rows = buildExplorerTree(input({ expanded: new Set(['p_a']) }))
     expect(rows.map((r) => r.label)).toEqual([
       'Alpha flow',
@@ -69,6 +69,8 @@ describe('buildExplorerTree', () => {
       'alpha-flow.sequence',
       'alpha-flow.arch',
       'alpha-flow.schema',
+      'alpha-flow.states',
+      'alpha-flow.data',
       'Beta flow',
     ])
     expect(rows.filter((r) => r.kind === 'file').every((r) => r.depth === 1)).toBe(true)
@@ -77,7 +79,7 @@ describe('buildExplorerTree', () => {
   it('lists every file whether or not any of them are open', () => {
     // The point of the explorer: closing a tab closes the view, not the file.
     const rows = buildExplorerTree(input({ expanded: new Set(['p_a']) }))
-    expect(rows.filter((r) => r.kind === 'file')).toHaveLength(4)
+    expect(rows.filter((r) => r.kind === 'file')).toHaveLength(6)
     expect(rows.filter((r) => r.open)).toHaveLength(0)
   })
 

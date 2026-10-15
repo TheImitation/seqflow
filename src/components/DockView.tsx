@@ -74,6 +74,8 @@ export function DockView({
   const layout = computeLayout(root, size.w, size.h)
   const openIds = paneIds(root)
   const open = new Set(openIds)
+  // The workspace never closes its last pane, so that tab's × is disabled.
+  const onlyPane = openIds.length === 1
   const active = new Set(layout.leaves.map((l) => l.active))
 
   // Read and written during render on purpose: what the DOM currently looks
@@ -92,7 +94,7 @@ export function DockView({
   }, [layout.leaves])
 
   /**
-   * Begin dragging a pane by its header.
+   * Begin dragging a pane by its tab or its header.
    *
    * Listeners go on immediately rather than from an effect: an effect only runs
    * after React commits, so a quick flick could finish before anything was
@@ -103,8 +105,15 @@ export function DockView({
   const beginPaneDrag = useCallback(
     (pane: SlotId, event: React.PointerEvent) => {
       if (event.button !== 0) return
-      // A press on a header control is a click on that control, not a drag.
-      if ((event.target as HTMLElement).closest('button, .dropdown, input, select')) return
+      // A press on a header control is a click on that control, not a drag —
+      // except a tab's own label, which is the handle VS Code drags by. It
+      // still gets its click when the press never travels far enough to drag.
+      const pressed = event.target as HTMLElement
+      if (
+        !pressed.closest('.dock-tab-label') &&
+        pressed.closest('button, .dropdown, input, select')
+      )
+        return
       endDrag.current?.()
 
       const rect = host.current?.getBoundingClientRect()
@@ -151,46 +160,51 @@ export function DockView({
 
   return (
     <div className="dock" ref={host}>
-      {layout.leaves
-        .filter((box) => box.hasTabs)
-        .map((box) => (
-          <div
-            key={`tabs-${box.path.join('.')}`}
-            className="dock-tabs"
-            role="tablist"
-            style={{ left: box.rect.x, top: box.rect.y, width: box.rect.w }}
-          >
-            {/* Each tab carries its own ×, so a background tab can be closed
-                without first bringing it forward. Two sibling buttons rather
-                than one inside the other, which HTML does not allow. A tabbed
-                slot holds at least two panes, so a tab is never the last one
-                open and its × is never disabled. */}
-            {box.panes.map((pane) => (
-              <div
-                key={pane}
-                role="presentation"
-                className={`dock-tab${pane === box.active ? ' active' : ''}`}
+      {layout.leaves.map((box) => (
+        <div
+          key={`tabs-${box.path.join('.')}`}
+          className="dock-tabs"
+          role="tablist"
+          style={{ left: box.rect.x, top: box.rect.y, width: box.rect.w }}
+        >
+          {/* Every slot has a strip, VS Code style, so a lone pane is closed
+              and dragged from the same place as a tabbed one. Each tab carries
+              its own ×, so a background tab can be closed without first
+              bringing it forward — two sibling buttons rather than one inside
+              the other, which HTML does not allow. */}
+          {box.panes.map((pane) => (
+            <div
+              key={pane}
+              role="presentation"
+              className={`dock-tab${pane === box.active ? ' active' : ''}`}
+              title={labelOf(pane)}
+            >
+              <button
+                role="tab"
+                aria-selected={pane === box.active}
+                className="dock-tab-label"
+                onPointerDown={(e) => beginPaneDrag(pane, e)}
+                onClick={() => setActive(box.path, pane)}
+                // Middle-click closes, as an editor tab does.
+                onAuxClick={(e) => {
+                  if (e.button === 1 && !onlyPane) hide(pane)
+                }}
               >
-                <button
-                  role="tab"
-                  aria-selected={pane === box.active}
-                  className="dock-tab-label"
-                  onClick={() => setActive(box.path, pane)}
-                >
-                  {labelOf(pane)}
-                </button>
-                <button
-                  className="dock-tab-close"
-                  onClick={() => hide(pane)}
-                  title={`Close ${labelOf(pane)}`}
-                  aria-label={`Close ${labelOf(pane)}`}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        ))}
+                {labelOf(pane)}
+              </button>
+              <button
+                className="dock-tab-close"
+                onClick={() => hide(pane)}
+                disabled={onlyPane}
+                title={onlyPane ? 'This is the only pane left open' : `Close ${labelOf(pane)}`}
+                aria-label={`Close ${labelOf(pane)}`}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      ))}
 
       {/* Stable order, keyed by slot — see the note above. */}
       {order.map((pane) => {

@@ -10,6 +10,8 @@ import {
   type Note,
   type SequenceDoc,
 } from './ast'
+import { stateBody } from './states'
+import { dataBody } from './crud'
 import { buildTree, type SeqNode } from './tree'
 
 const ARROW_FOR: Record<MessageStyle, string> = {
@@ -104,6 +106,9 @@ export function messageLine(m: Message): string {
 }
 
 function noteLine(n: Note): string {
+  // `over` and `text` are derived for a state line, so neither is written.
+  if (n.state) return `State ${n.state.entity}: ${stateBody(n.state)}`
+  if (n.data) return `Data ${n.data.table}: ${dataBody(n.data)}`
   const placement =
     n.placement === 'over' ? 'over' : n.placement === 'left' ? 'left of' : 'right of'
   return `Note ${placement} ${n.over.join(',')}: ${n.text}`

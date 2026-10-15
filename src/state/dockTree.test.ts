@@ -520,15 +520,13 @@ describe('computeLayout', () => {
     expect(covered).toBeCloseTo(W * H, 0)
   })
 
-  it('reserves a tab strip only when a slot holds more than one pane', () => {
-    const tabbed = computeLayout(leaf(['editor', 'arch']), W, H).leaves[0]
-    expect(tabbed.hasTabs).toBe(true)
-    expect(tabbed.content.y).toBe(TAB_BAR_PX)
-    expect(tabbed.content.h).toBe(H - TAB_BAR_PX)
-
-    const single = computeLayout(leaf(['editor']), W, H).leaves[0]
-    expect(single.hasTabs).toBe(false)
-    expect(single.content).toEqual(single.rect)
+  it('reserves a tab strip above every slot, however many panes it holds', () => {
+    for (const panes of [['editor'], ['editor', 'arch']]) {
+      const box = computeLayout(leaf(panes), W, H).leaves[0]
+      expect(box.content.y).toBe(TAB_BAR_PX)
+      expect(box.content.h).toBe(H - TAB_BAR_PX)
+      expect(box.content.w).toBe(W)
+    }
   })
 
   it('gives every pane in a tabbed slot the same box', () => {
@@ -627,7 +625,8 @@ describe('dropTargetAt', () => {
   it.each([
     ['left', 0.03, 0.5],
     ['right', 0.97, 0.5],
-    ['top', 0.5, 0.03],
+    // Clear of the tab strip, which is a centre drop of its own (below).
+    ['top', 0.5, 0.05],
     ['bottom', 0.5, 0.97],
   ] as const)('reports %s near that edge', (zone, fx, fy) => {
     expect(at(fx, fy)).toMatchObject({ zone })
@@ -639,8 +638,8 @@ describe('dropTargetAt', () => {
   })
 
   it('picks the nearest edge in a corner', () => {
-    // Closer to the top than the left.
-    expect(at(0.15, 0.02)!.zone).toBe('top')
+    // Closer to the top than the left, and below the tab strip.
+    expect(at(0.15, 0.05)!.zone).toBe('top')
     expect(at(0.02, 0.15)!.zone).toBe('left')
   })
 
@@ -654,6 +653,17 @@ describe('dropTargetAt', () => {
   it('returns null outside every slot', () => {
     expect(dropTargetAt(-50, -50, leaves)).toBeNull()
     expect(dropTargetAt(99999, 99999, leaves)).toBeNull()
+  })
+
+  it('treats the tab strip as a centre drop, not a split along the top', () => {
+    expect(dropTargetAt(first.x + first.w / 2, first.y + TAB_BAR_PX / 2, leaves)).toMatchObject({
+      zone: 'center',
+      path: [0],
+    })
+    // Just below the strip the top edge band applies again.
+    expect(dropTargetAt(first.x + first.w / 2, first.y + TAB_BAR_PX + 4, leaves)).toMatchObject({
+      zone: 'top',
+    })
   })
 
   it('returns null when there are no slots', () => {

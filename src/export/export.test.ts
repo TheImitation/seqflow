@@ -49,6 +49,32 @@ describe('plantuml', () => {
   })
 })
 
+describe('state lines', () => {
+  const withStates = parse(`sequenceDiagram
+  participant Pre
+  participant RDS : aws:rds
+  Pre->>RDS: Store
+  State uploads: -> processing
+  State workbook: scanned
+
+table uploads @RDS {
+  status: enum[processing] required
+}
+`).doc
+
+  it('travel to Mermaid as notes on their lane, without a colon to misread', () => {
+    const out = toMermaid(withStates)
+    expect(out).toContain('Note over RDS: uploads created as processing')
+    // Not a table, so it spans the diagram rather than guessing a lane.
+    expect(out).toContain('Note over Pre,RDS: workbook must be scanned')
+    expect(parse(out).errors).toEqual([])
+  })
+
+  it('travel to PlantUML as hexagonal notes, apart from prose', () => {
+    expect(toPlantUML(withStates)).toContain('hnote over RDS : uploads created as processing')
+  })
+})
+
 describe('draw.io', () => {
   it('emits mxGraph XML with one cell per node and edge', () => {
     const out = toDrawio(fanOut)

@@ -19,7 +19,7 @@ import {
   rebaseSlot,
   shortLabelOf,
   shortcutOf,
-  slotForKey,
+  toolForKey,
   slotOrder,
   viewOf,
 } from './docId'
@@ -60,6 +60,8 @@ describe('docIdsOf', () => {
       `${PID}#sequence`,
       `${PID}#arch`,
       `${PID}#schema`,
+      `${PID}#states`,
+      `${PID}#data`,
     ])
   })
 })
@@ -194,20 +196,17 @@ describe('describeSlot', () => {
 })
 
 describe('shortcuts', () => {
-  it('maps the keys the README documents', () => {
-    expect(slotForKey('1')).toBe('dsl')
-    expect(slotForKey('4')).toBe('schema')
-    expect(slotForKey('b')).toBe('inspector')
-    expect(slotForKey('B')).toBe('inspector')
+  it('maps ⌘B to the inspector', () => {
+    expect(toolForKey('b')).toBe('inspector')
+    expect(toolForKey('B')).toBe('inspector')
   })
 
-  it('claims no other key', () => {
-    expect(slotForKey('5')).toBeUndefined()
-    expect(slotForKey('z')).toBeUndefined()
+  it('gives views no keys — they open from the explorer only', () => {
+    for (const key of ['1', '2', '3', '4', '5', '6', 'z']) expect(toolForKey(key)).toBeUndefined()
+    expect(shortcutOf(makeDocId('p_a', 'arch'))).toBeUndefined()
   })
 
-  it('reads a shortcut off a document id, not just off a view', () => {
-    expect(shortcutOf(makeDocId('p_a', 'arch'))).toBe('⌘3')
+  it('reads the inspector shortcut off its id', () => {
     expect(shortcutOf('inspector')).toBe('⌘B')
     expect(shortcutOf('nonsense')).toBeUndefined()
   })

@@ -116,11 +116,18 @@ function branchIndexFor(
 
 /* --------------------------------------------------------------- playback */
 
+/** Enclosing blocks, outermost first — used to show context during playback. */
+export type BlockPath = { block: Block; branch: BranchNode }[]
+
 export interface FlatStep {
   message: Message
-  /** Enclosing blocks, outermost first — used to show context during playback. */
-  blockPath: { block: Block; branch: BranchNode }[]
+  blockPath: BlockPath
 }
+
+/** One step of a walk, notes included. */
+export type PathItem =
+  | { kind: 'message'; message: Message; blockPath: BlockPath }
+  | { kind: 'note'; note: Note; blockPath: BlockPath }
 
 /**
  * Linearize messages for playback. `branchChoice` picks which `alt` branch to
@@ -129,25 +136,41 @@ export interface FlatStep {
 export function flattenSteps(
   nodes: SeqNode[],
   branchChoice: Record<string, number> = {},
-  path: { block: Block; branch: BranchNode }[] = [],
+  path: BlockPath = [],
 ): FlatStep[] {
-  const out: FlatStep[] = []
+  return walkPath(nodes, branchChoice, path).flatMap((item) =>
+    item.kind === 'message' ? [{ message: item.message, blockPath: item.blockPath }] : [],
+  )
+}
+
+/**
+ * The same walk with notes kept in place. State lines are notes, and what a
+ * walk says about them has to come from the branch rule playback uses —
+ * one rule, so the States view can never be walking a different path from
+ * the arrow that is lit up.
+ */
+export function walkPath(
+  nodes: SeqNode[],
+  branchChoice: Record<string, number> = {},
+  path: BlockPath = [],
+): PathItem[] {
+  const out: PathItem[] = []
   for (const node of nodes) {
     if (node.kind === 'message') {
-      out.push({ message: node.message, blockPath: path })
+      out.push({ kind: 'message', message: node.message, blockPath: path })
       continue
     }
-    if (node.kind !== 'block') continue
+    if (node.kind === 'note') {
+      out.push({ kind: 'note', note: node.note, blockPath: path })
+      continue
+    }
 
     if (node.block.type === 'alt') {
       const pick = clamp(branchChoice[node.block.id] ?? 0, 0, node.branches.length - 1)
       const branch = node.branches[pick]
       if (branch) {
         out.push(
-          ...flattenSteps(branch.children, branchChoice, [
-            ...path,
-            { block: node.block, branch },
-          ]),
+          ...walkPath(branch.children, branchChoice, [...path, { block: node.block, branch }]),
         )
       }
       continue
@@ -156,10 +179,7 @@ export function flattenSteps(
     // loop / opt: a single branch, always walked once.
     for (const branch of node.branches) {
       out.push(
-        ...flattenSteps(branch.children, branchChoice, [
-          ...path,
-          { block: node.block, branch },
-        ]),
+        ...walkPath(branch.children, branchChoice, [...path, { block: node.block, branch }]),
       )
     }
   }

@@ -13,6 +13,8 @@ import { usePlaybackControls, usePlaybackSteps } from './playback/usePlayback'
 import { ArchitectureCanvas } from './render/ArchitectureCanvas'
 import { SchemaCanvas } from './render/SchemaCanvas'
 import { SequenceCanvas } from './render/SequenceCanvas'
+import { StatesView } from './render/StatesView'
+import { DataView } from './render/DataView'
 import { writeProject } from './state/saveCurrent'
 import { useStore } from './state/store'
 import { Editor } from './components/Editor'
@@ -21,16 +23,9 @@ import { PlaybackBar } from './components/PlaybackBar'
 import { DockView } from './components/DockView'
 import { StatusBar } from './components/StatusBar'
 import { Toolbar } from './components/Toolbar'
-import { ExplorerRail, PaneCloseButton, PaneRail } from './components/PaneRail'
+import { ExplorerRail } from './components/ExplorerRail'
 import { isBackgroundTab, paneIds, usePanels, type SlotId } from './state/panels'
-import {
-  describeSlot,
-  fileNameOf,
-  isToolId,
-  makeDocId,
-  slotForKey,
-  viewOf,
-} from './state/docId'
+import { describeSlot, fileNameOf, isToolId, makeDocId, toolForKey, viewOf } from './state/docId'
 import { projectsWithOpenTabs } from './state/explorerTree'
 import type { MenuDeps } from './components/menus'
 
@@ -44,7 +39,6 @@ export default function App() {
   const undo = useStore((s) => s.undo)
   const redo = useStore((s) => s.redo)
 
-  const closed = usePanels((s) => s.closed)
   const explorerOpen = usePanels((s) => s.explorerOpen)
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([])
   const [saved, setSaved] = useState<string | null>(null)
@@ -102,11 +96,15 @@ export default function App() {
       playFrom,
       setBranchChoice,
       suggestFor: setSuggestingFor,
-      // Opens or brings forward — never closes. "Reveal in sequence" used to
-      // only select, which did nothing you could see with the sequence closed.
-      openView: (view) => {
+      // Brings an open view forward; never opens one — views open from the
+      // explorer only. A closed one says where to go rather than selecting
+      // into a pane nobody can see.
+      revealView: (view) => {
         const panels = usePanels.getState()
-        panels.openDoc(makeDocId(panels.projectId, view))
+        const id = makeDocId(panels.projectId, view)
+        if (panels.focusDoc(id)) return true
+        toast(`${fileNameOf(useStore.getState().projectName, view)} is closed — open it from the explorer.`)
+        return false
       },
       range: null,
     }),
@@ -229,13 +227,13 @@ export default function App() {
   const controls = usePlaybackControls()
   /* -------------------------------------------------------- panel shortcuts */
   /**
-   * ⌘1-4 and ⌘B mean `reach` — closed opens, a background tab comes to the
-   * front, and only a pane already showing closes. The View menu means the
-   * same thing, which is why it lives on the store rather than here.
+   * ⌘B means `reach` — closed opens, a background tab comes to the front, and
+   * only a pane already showing closes. The View menu means the same thing,
+   * which is why it lives on the store rather than here. Views have no keys:
+   * they open from the explorer only.
    *
-   * The one thing added here is the caret: these shortcuts deliberately fire
-   * while typing, so a pane the caret is inside is never closed by one — ⌘1
-   * would otherwise close the editor mid-sentence.
+   * The one thing added here is the caret: the shortcut deliberately fires
+   * while typing, so a pane the caret is inside is never closed by it.
    */
   const reachPanel = useCallback((id: SlotId) => {
     const { root, reach } = usePanels.getState()
@@ -257,15 +255,12 @@ export default function App() {
 
       const mod = e.metaKey || e.ctrlKey
 
-      // Panel shortcuts work while typing, the way VS Code's do. A key names a
-      // *view* — "the schema of whatever is open" — so it is resolved against
-      // the project the workspace currently holds.
+      // The panel shortcut works while typing, the way VS Code's does.
       if (mod && !e.shiftKey && !e.altKey) {
-        const slot = slotForKey(e.key)
-        const project = usePanels.getState().projectId
-        if (slot) {
+        const tool = toolForKey(e.key)
+        if (tool) {
           e.preventDefault()
-          reachPanel(isToolId(slot) ? slot : makeDocId(project, slot))
+          reachPanel(tool)
           return
         }
       }
@@ -316,7 +311,6 @@ export default function App() {
                 <span className="pane-title">DSL</span>
                 <span className="spacer" />
                 <span className="pane-sub">source of truth</span>
-                <PaneCloseButton view="dsl" />
               </div>
               <div className="pane-body">
                 <Editor revealLine={revealLine} />
@@ -329,6 +323,10 @@ export default function App() {
           return <ArchitectureCanvas menuDeps={menuDeps} />
         case 'schema':
           return <SchemaCanvas />
+        case 'states':
+          return <StatesView />
+        case 'data':
+          return <DataView />
         default:
           return null
       }
@@ -345,8 +343,6 @@ export default function App() {
     [projectName],
   )
 
-  const closedPanels = closed.map((spec) => spec.pane)
-
   return (
     <div className="app">
       <Toolbar onToast={toast} />
@@ -354,13 +350,6 @@ export default function App() {
       <div className="workspace">
         {explorerOpen ? <Explorer onToast={toast} /> : <ExplorerRail />}
         <DockView renderPane={renderPane} labelOf={labelOf} />
-        {closedPanels.length > 0 && (
-          <div className="rail-strip">
-            {closedPanels.map((id) => (
-              <PaneRail key={id} id={id} />
-            ))}
-          </div>
-        )}
       </div>
 
       <PlaybackBar />

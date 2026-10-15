@@ -19,7 +19,12 @@ export function cloneDoc(doc: SequenceDoc): SequenceDoc {
   return {
     participants: doc.participants.map((p) => ({ ...p })),
     messages: doc.messages.map((m) => ({ ...m })),
-    notes: doc.notes.map((n) => ({ ...n, over: [...n.over] })),
+    notes: doc.notes.map((n) => ({
+      ...n,
+      over: [...n.over],
+      ...(n.state ? { state: { ...n.state } } : {}),
+      ...(n.data ? { data: { ...n.data, ops: [...n.data.ops] } } : {}),
+    })),
     blocks: doc.blocks.map((b) => ({
       ...b,
       branches: b.branches?.map((x) => ({ ...x })),
@@ -94,6 +99,9 @@ export function renameParticipant(doc: SequenceDoc, id: string, nextId: string):
     if (m.to === id) m.to = trimmed
   }
   for (const n of doc.notes) n.over = n.over.map((o) => (o === id ? trimmed : o))
+  // A table names its owner by id too; left behind, every table would warn and
+  // every state line about it would lose its lane.
+  for (const t of doc.tables) if (t.participantId === id) t.participantId = trimmed
   return true
 }
 
@@ -103,6 +111,9 @@ export function removeParticipant(doc: SequenceDoc, id: string): void {
     if (m.from === id || m.to === id) removeMessage(doc, m.id)
   }
   for (const n of [...doc.notes]) {
+    // A state or data line is about a table, not the lane it happens to be
+    // drawn on; the lane is re-derived on the next parse.
+    if (n.state || n.data) continue
     const over = n.over.filter((o) => o !== id)
     if (!over.length) removeNote(doc, n.id)
     else n.over = over

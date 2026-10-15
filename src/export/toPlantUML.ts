@@ -1,4 +1,6 @@
 import type { MessageStyle, ParticipantKind, SequenceDoc } from '../dsl/ast'
+import { dataProse } from '../dsl/crud'
+import { stateProse } from '../dsl/states'
 import { buildTree, type SeqNode } from '../dsl/tree'
 
 /**
@@ -55,7 +57,7 @@ export function toPlantUML(doc: SequenceDoc, title = 'Sequence'): string {
   }
   out.push('')
 
-  writeUml(buildTree(doc), out, 0)
+  writeUml(buildTree(doc), out, 0, wholeWidth(doc))
   out.push('', '@enduml')
   return out.join('\n') + '\n'
 }
@@ -64,9 +66,29 @@ function label(text: string, isUnhappy?: boolean): string {
   return isUnhappy ? `${text} (unhappy)`.trim() : text
 }
 
-function writeUml(nodes: SeqNode[], out: string[], depth: number): void {
+/** Where a state line about something that is not a table goes: across everything. */
+function wholeWidth(doc: SequenceDoc): string[] {
+  const ids = doc.participants.map((p) => p.id)
+  return ids.length > 1 ? [ids[0], ids[ids.length - 1]] : ids
+}
+
+function writeUml(nodes: SeqNode[], out: string[], depth: number, wide: string[]): void {
   const pad = '  '.repeat(depth)
   for (const node of nodes) {
+    // PlantUML's hexagonal note is the nearest thing it has to a state
+    // invariant, and keeps a state line visibly apart from prose notes.
+    if (node.kind === 'note' && node.note.state) {
+      const over = node.note.over.length ? node.note.over : wide
+      if (over.length) out.push(`${pad}hnote over ${over.join(', ')} : ${stateProse(node.note.state)}`)
+      continue
+    }
+    // A data line has no PlantUML equivalent either; a rectangular note keeps
+    // it apart from both prose and state lines.
+    if (node.kind === 'note' && node.note.data) {
+      const over = node.note.over.length ? node.note.over : wide
+      if (over.length) out.push(`${pad}rnote over ${over.join(', ')} : ${dataProse(node.note.data)}`)
+      continue
+    }
     if (node.kind === 'message') {
       const m = node.message
       const ref = m.contractRef ? ` [@${m.contractRef}]` : ''
@@ -85,10 +107,10 @@ function writeUml(nodes: SeqNode[], out: string[], depth: number): void {
 
     const head = node.branches[0]
     out.push(`${pad}${node.block.type} ${label(head?.label ?? node.block.label, head?.isUnhappy)}`)
-    writeUml(head?.children ?? [], out, depth + 1)
+    writeUml(head?.children ?? [], out, depth + 1, wide)
     for (let i = 1; i < node.branches.length; i++) {
       out.push(`${pad}else ${label(node.branches[i].label, node.branches[i].isUnhappy)}`)
-      writeUml(node.branches[i].children, out, depth + 1)
+      writeUml(node.branches[i].children, out, depth + 1, wide)
     }
     out.push(`${pad}end`)
   }

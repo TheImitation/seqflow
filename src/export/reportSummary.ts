@@ -14,7 +14,12 @@ export interface SummaryStats {
   participants: number
   messages: number
   blocks: number
+  /** Prose notes only; a state line is counted under `states`. */
   notes: number
+  /** `State` lines. */
+  states: number
+  /** `Data` lines. */
+  dataLines: number
   /** Architecture nodes: participants that survived inference. */
   nodes: number
   /** Unique caller→callee links. */
@@ -52,7 +57,9 @@ export function summaryStats(doc: SequenceDoc, arch: ArchGraph): SummaryStats {
     participants: doc.participants.length,
     messages: doc.messages.length,
     blocks: doc.blocks.length,
-    notes: doc.notes.length,
+    notes: doc.notes.filter((n) => !n.state && !n.data).length,
+    states: doc.notes.filter((n) => n.state).length,
+    dataLines: doc.notes.filter((n) => n.data).length,
     nodes: arch.nodes.length,
     links: arch.edges.length,
     linksOnFailurePath: arch.edges.filter((e) => e.hasUnhappyPath).length,

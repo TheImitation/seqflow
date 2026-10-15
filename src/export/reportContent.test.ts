@@ -434,6 +434,40 @@ describe('buildReport — data and contracts', () => {
   })
 })
 
+describe('buildReport — data states', () => {
+  const WITH_STATES = `sequenceDiagram
+  participant Pre
+  participant RDS : aws:rds
+  Note over Pre: a prose note
+  Pre->>RDS: Store
+  State uploads: -> processing
+  Pre->>RDS: Reject
+  State uploads: processing -> rejected
+
+table uploads @RDS {
+  status: enum[processing,rejected,archived] required
+}
+`
+
+  it('keeps state lines out of the quoted annotations', () => {
+    const r = report(WITH_STATES)
+    expect(text(r)).toContain('1 note on the diagram')
+    expect(text(r)).not.toContain('uploads: → processing')
+  })
+
+  it('tabulates each lifecycle and lists its gaps', () => {
+    const r = report(WITH_STATES)
+    expect(captionOf(r, 'Lifecycles')?.rows).toEqual([
+      ['uploads.status', 'processing, rejected (final)', '2', '1'],
+    ])
+    expect(text(r)).toContain('uploads.status: archived is declared and never reached.')
+  })
+
+  it('says nothing about states when there are none', () => {
+    expect(text(report(SIMPLE))).not.toContain('Data states')
+  })
+})
+
 describe('buildReport — diagrams', () => {
   it('emits an image block for each captured diagram the document can show', () => {
     const r = report(BRANCHING)

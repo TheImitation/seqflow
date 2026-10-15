@@ -51,7 +51,7 @@ function collectCss(): string {
       // Only the diagram rules matter, and dragging in the whole app stylesheet
       // would bloat every export.
       if (
-        /\.(seq-svg|arch-svg|schema-svg|lane-|lifeline|arrow-|block-|note-|contract-badge|packet|arch-(node|edge)|schema-(node|edge)|pin-mark|drop-lane)/.test(
+        /\.(seq-svg|arch-svg|schema-svg|lane-|lifeline|arrow-|block-|note-|state-pill|data-pill|contract-badge|packet|arch-(node|edge)|schema-(node|edge)|pin-mark|drop-lane)/.test(
           text,
         )
       ) {
@@ -120,7 +120,22 @@ export function svgToString(source: SVGSVGElement, background = '#0b0f16'): stri
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(clone)
 }
 
-export async function svgToPngBlob(source: SVGSVGElement, scale = 2): Promise<Blob> {
+export type RasterType = 'image/png' | 'image/jpeg'
+
+export function svgToPngBlob(source: SVGSVGElement, scale = 2): Promise<Blob> {
+  return svgToRasterBlob(source, 'image/png', scale)
+}
+
+/**
+ * JPEG has no alpha, but `svgToString` already paints an opaque background
+ * rect behind the diagram, so a JPEG comes out the same as a PNG rather than
+ * on the black a transparent canvas would flatten to.
+ */
+export async function svgToRasterBlob(
+  source: SVGSVGElement,
+  type: RasterType,
+  scale = 2,
+): Promise<Blob> {
   const markup = svgToString(source)
   const { width, height } = sizeOf(source)
   // A tall sequence diagram at 2x exceeds what some browsers will rasterise,
@@ -142,7 +157,9 @@ export async function svgToPngBlob(source: SVGSVGElement, scale = 2): Promise<Bl
     return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob(
         (blob) => (blob ? resolve(blob) : reject(new Error('Canvas produced no image.'))),
-        'image/png',
+        type,
+        // Ignored for PNG. High enough that diagram text stays crisp.
+        0.92,
       )
     })
   } finally {

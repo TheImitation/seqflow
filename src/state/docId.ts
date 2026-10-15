@@ -12,7 +12,7 @@
  * single tree operation.
  */
 
-export const VIEWS = ['dsl', 'sequence', 'arch', 'schema'] as const
+export const VIEWS = ['dsl', 'sequence', 'arch', 'schema', 'states', 'data'] as const
 export type ViewKind = (typeof VIEWS)[number]
 
 /** Panels that are not documents. They never appear in the explorer. */
@@ -58,6 +58,11 @@ export const VIEW_META: Record<ViewKind, ViewMeta> = {
   sequence: { ext: 'sequence', label: 'Sequence', derived: false, readOnly: false, minPx: 130 },
   arch: { ext: 'arch', label: 'Architecture', derived: true, readOnly: false, minPx: 130 },
   schema: { ext: 'schema', label: 'Schema', derived: true, readOnly: true, minPx: 130 },
+  // Derived from `State` lines and nothing else; clicking in it selects the
+  // line, which is edited in the inspector or the DSL like any other step.
+  states: { ext: 'states', label: 'States', derived: true, readOnly: true, minPx: 200 },
+  // Derived from `Data` lines, the same way: which tables each operation touches.
+  data: { ext: 'data', label: 'Data', derived: true, readOnly: true, minPx: 200 },
 }
 
 export const TOOL_META: Record<ToolId, { label: string; minPx: number }> = {
@@ -162,31 +167,22 @@ export function describeSlot(id: string, projectName?: string): string {
 /* -------------------------------------------------------------- shortcuts */
 
 /**
- * `⌘1`–`⌘4` reach a view and `⌘B` the inspector — the keys VS Code uses, and
- * the ones the README documents. Keyed by view rather than by document,
- * because a shortcut means "the schema of whatever is open", not "this file".
+ * `⌘B` reaches the inspector, the key VS Code uses for its side bar.
+ *
+ * Views have no keys any more: a view is opened from the explorer and from
+ * nowhere else, so there is one way in and it is always on screen. The
+ * inspector is a tool rather than a file, so the explorer does not list it, and
+ * it keeps its key and its View-menu row.
  */
-export const VIEW_SHORTCUT: Record<ViewKind, string> = {
-  dsl: '⌘1',
-  sequence: '⌘2',
-  arch: '⌘3',
-  schema: '⌘4',
-}
-
 export const TOOL_SHORTCUT: Record<ToolId, string> = { inspector: '⌘B' }
 
-/** The view or tool a shortcut key reaches, or undefined for any other key. */
-export function slotForKey(key: string): ViewKind | ToolId | undefined {
-  const lower = key.toLowerCase()
-  const view = VIEWS.find((v) => VIEW_SHORTCUT[v] === `⌘${lower}`)
-  if (view) return view
-  return lower === 'b' ? 'inspector' : undefined
+/** The tool a shortcut key reaches, or undefined for any other key. */
+export function toolForKey(key: string): ToolId | undefined {
+  return key.toLowerCase() === 'b' ? 'inspector' : undefined
 }
 
 export function shortcutOf(id: string): string | undefined {
-  if (isToolId(id)) return TOOL_SHORTCUT[id]
-  const view = viewOf(id)
-  return view ? VIEW_SHORTCUT[view] : undefined
+  return isToolId(id) ? TOOL_SHORTCUT[id] : undefined
 }
 
 /** The short form: what a tab strip and a menu row show. */

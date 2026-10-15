@@ -183,7 +183,7 @@ body {
   inset: 0 -3px;
 }
 
-/* A closed panel leaves a rail behind on the workspace edge. */
+/* A closed explorer leaves a rail behind on the workspace's left edge. */
 .pane-rail {
   flex: 0 0 30px;
   width: 30px;
@@ -1110,6 +1110,8 @@ polygon.arch-edge.dim {
 
 /* ------------------------------------------------------------- dock tabs */
 
+/* Every slot has one, VS Code style — a lone pane included. Too many tabs
+   scroll sideways rather than squeezing each other unreadable. */
 .dock-tabs {
   position: absolute;
   display: flex;
@@ -1117,11 +1119,17 @@ polygon.arch-edge.dim {
   height: 28px;
   background: var(--surface-1);
   border-bottom: 1px solid var(--border);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.dock-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .dock-tab {
   display: flex;
+  flex: 0 0 auto;
   align-items: stretch;
   border-right: 1px solid var(--border);
   color: var(--text-faint);
@@ -1134,21 +1142,23 @@ polygon.arch-edge.dim {
 .dock-tab.active {
   background: var(--surface-0);
   color: var(--text);
-  box-shadow: inset 0 -2px 0 var(--accent);
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 
+/* A file name, so it is written as one — not shouted like a pane title. It
+   is also the drag handle, which is why it does not select as text. */
 .dock-tab-label {
   padding: 0 4px 0 12px;
   border: none;
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Shown on the active tab and on hover, the way an editor's tabs behave —
@@ -1169,20 +1179,19 @@ polygon.arch-edge.dim {
 .dock-tab-close:focus-visible {
   opacity: 0.6;
 }
-.dock-tab-close:hover {
+.dock-tab-close:hover:not(:disabled) {
   opacity: 1;
 }
-
-/* A tabbed slot draws its own strip, so the pane below it needs no second one. */
-.dock-tabs + .dock-pane .pane-head {
-  border-top: none;
+.dock-tab-close:disabled {
+  cursor: default;
+}
+.dock-tab.active .dock-tab-close:disabled {
+  opacity: 0.2;
 }
 
-/* Closed panes collect here rather than leaving a gap in the arrangement. */
-.rail-strip {
-  display: flex;
-  flex: 0 0 auto;
-  border-left: 1px solid var(--border);
+/* Every slot draws its own strip, so the pane below it needs no second border. */
+.dock-tabs + .dock-pane .pane-head {
+  border-top: none;
 }
 
 /* --------------------------------------------------- interactive layout */
@@ -2155,18 +2164,12 @@ table.grid td.act {
   line-height: 1;
 }
 
+/* Placed by `Row` from its row's rectangle; fixed, so the scroll box of the
+   menu it opens from cannot clip it. */
 .ctx-sub {
-  position: absolute;
-  top: -5px;
-  left: 100%;
-  margin-left: 2px;
+  position: fixed;
   max-height: 62vh;
   overflow-y: auto;
-}
-.ctx-sub.flip {
-  left: auto;
-  right: 100%;
-  margin: 0 2px 0 0;
 }
 
 /* --------------------------------------------------- field validation */
@@ -2577,4 +2580,736 @@ input.invalid:focus {
 .explorer-close:disabled {
   opacity: 0.35;
   cursor: default;
+}
+
+/* ------------------------------------------------------------------ states */
+
+/* On the sequence canvas: a UML state invariant, a pill on the lifeline of the
+   table it is about. Blue rather than the notes' olive, because it is data,
+   not commentary. */
+.state-pill {
+  cursor: pointer;
+}
+.state-pill rect {
+  fill: #13233a;
+  stroke: #2f5f93;
+  stroke-width: 1;
+}
+.state-pill.holds rect {
+  /* A precondition changes nothing, so it is drawn as an outline only. */
+  fill: var(--surface-1);
+  stroke-dasharray: 4 3;
+}
+.state-pill.unhappy rect {
+  fill: #2d2416;
+  stroke: #8a6a35;
+}
+.state-pill.selected rect,
+.state-pill:hover rect {
+  stroke: var(--accent);
+}
+.state-pill text {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  pointer-events: none;
+}
+.state-pill .entity {
+  fill: var(--text-faint);
+}
+.state-pill .from {
+  fill: var(--text-dim);
+}
+.state-pill .to {
+  fill: #cfe3ff;
+  font-weight: 600;
+}
+.state-pill.unhappy .to {
+  fill: var(--amber);
+}
+/* A data line: what a step does to a table. Green-grey and square-cornered, so
+   it reads apart from a state pill on the same lane. */
+.data-pill {
+  cursor: pointer;
+}
+.data-pill rect {
+  fill: #14261f;
+  stroke: #2f6b52;
+  stroke-width: 1;
+}
+.data-pill.unhappy rect {
+  fill: #2d2416;
+  stroke: #8a6a35;
+}
+.data-pill.selected rect,
+.data-pill:hover rect {
+  stroke: var(--accent);
+}
+.data-pill text {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  pointer-events: none;
+}
+.data-pill .table {
+  fill: var(--text-faint);
+}
+.data-pill .ops {
+  fill: #bfeedd;
+  font-weight: 600;
+}
+.data-pill.unhappy .ops {
+  fill: var(--amber);
+}
+
+/* The States pane. */
+.pane-head .seg {
+  gap: 2px;
+}
+.pane-head .seg .btn {
+  text-transform: none;
+  letter-spacing: 0;
+}
+@container pane (max-width: 300px) {
+  .pane-head[data-head="states"] .pane-sub {
+    display: none;
+  }
+}
+
+.states-body {
+  background: var(--surface-0);
+}
+
+.lifecycle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  padding: 12px;
+}
+
+.lifecycle {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+.lifecycle > header {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+.lifecycle > header .entity {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lifecycle > header .owner {
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+.lifecycle > header .spacer {
+  flex: 1;
+}
+.lifecycle > header .counts {
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+
+.lifecycle-svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 6px auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.state-node {
+  cursor: pointer;
+}
+.state-node rect {
+  fill: #13233a;
+  stroke: #2f5f93;
+  stroke-width: 1.2;
+}
+.state-node text {
+  fill: #cfe3ff;
+  font-family: var(--mono);
+  font-size: 11px;
+  pointer-events: none;
+}
+.state-node.final rect {
+  fill: #12261a;
+  stroke: #3d8a4f;
+}
+.state-node.final text {
+  fill: #b9ecc4;
+}
+.state-node.failure rect {
+  fill: #2d2416;
+  stroke: #a07a3c;
+}
+.state-node.failure text {
+  fill: var(--amber);
+}
+.state-node.unmet rect {
+  fill: transparent;
+  stroke: var(--text-faint);
+  stroke-dasharray: 4 3;
+}
+.state-node.unmet text {
+  fill: var(--text-dim);
+}
+.state-node rect.ring {
+  fill: none;
+  stroke-width: 1;
+}
+.state-node.undeclared rect {
+  stroke: var(--red);
+}
+.state-node:hover rect,
+.state-node.selected rect {
+  stroke: var(--accent);
+}
+
+.state-initial {
+  fill: var(--text-dim);
+}
+
+.state-edge {
+  cursor: pointer;
+}
+.state-edge .line {
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.3;
+}
+.state-edge .head {
+  fill: var(--text-faint);
+}
+.state-edge .hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 10;
+}
+.state-edge.unhappy .line {
+  stroke: var(--amber);
+  stroke-dasharray: 5 3;
+}
+.state-edge.unhappy .head {
+  fill: var(--amber);
+}
+.state-edge .label rect {
+  fill: var(--surface-1);
+}
+.state-edge .label text {
+  fill: var(--text-dim);
+  font-size: 9.5px;
+  font-family: var(--mono);
+}
+.state-edge.unhappy .label text {
+  fill: var(--amber);
+}
+.state-edge:hover .line,
+.state-edge.selected .line {
+  stroke: var(--accent);
+}
+.state-edge:hover .head,
+.state-edge.selected .head {
+  fill: var(--accent);
+}
+.state-edge:hover .label text,
+.state-edge.selected .label text {
+  fill: var(--accent);
+}
+
+.lifecycle-none {
+  margin: 0;
+  padding: 14px 12px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+
+/* Label above its list, not beside it: a card can be as narrow as the grid's
+   240px minimum, and a label column would leave the list too little room for
+   a step name such as `ClaimApplicants (23)`. */
+.lifecycle-notes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+}
+.lifecycle-notes dt {
+  color: var(--text-faint);
+}
+.lifecycle-notes dd + dt {
+  margin-top: 4px;
+}
+.lifecycle-notes dt.gap {
+  color: var(--amber);
+}
+.lifecycle-notes dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  min-width: 0;
+}
+.lifecycle-notes .need {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+/* The state keeps its full name; the step label is what wraps. */
+.lifecycle-notes .need .state-chip {
+  flex-shrink: 0;
+}
+.lifecycle-notes .need .by {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lifecycle-notes .need:hover .by,
+.lifecycle-notes .need.selected .by {
+  color: var(--accent);
+}
+
+/* A state as a token: in the lifecycle notes and in every timeline cell. */
+.state-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid #2f5f93;
+  border-radius: 10px;
+  background: #13233a;
+  color: #cfe3ff;
+  font: 10.5px var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.state-chip {
+  cursor: pointer;
+}
+button.state-chip:hover {
+  border-color: var(--accent);
+}
+.state-chip.final {
+  border-color: #3d8a4f;
+  background: #12261a;
+  color: #b9ecc4;
+}
+.state-chip.failure {
+  border-color: #a07a3c;
+  background: #2d2416;
+  color: var(--amber);
+}
+.state-chip.unmet {
+  border-style: dashed;
+  border-color: var(--text-faint);
+  background: transparent;
+  color: var(--text-dim);
+}
+.state-chip.holds {
+  border-style: dashed;
+  background: transparent;
+}
+.state-chip .mark {
+  color: var(--text-faint);
+  font-size: 9.5px;
+}
+.state-chip.drift .mark:last-child {
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.states-body.timeline {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.state-timeline {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.timeline-path {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.timeline-path .lead {
+  color: var(--text-faint);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 10px;
+  font-weight: 600;
+}
+.timeline-path .detour {
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--surface-3);
+  color: var(--text);
+}
+.timeline-path .detour.unhappy {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+.timeline-path .hint {
+  color: var(--text-faint);
+}
+.timeline-path .spacer {
+  flex: 1;
+}
+.timeline-path .drift-count {
+  color: var(--amber);
+  cursor: help;
+}
+
+.state-timeline table {
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.state-timeline th,
+.state-timeline td {
+  padding: 0 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+  height: 34px;
+}
+.state-timeline thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 28px;
+  background: var(--surface-1);
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.state-timeline th.step {
+  position: sticky;
+  left: 0;
+  min-width: 190px;
+  max-width: 280px;
+  background: var(--surface-0);
+  color: var(--text-dim);
+  font-weight: 400;
+  cursor: pointer;
+}
+.state-timeline thead th.step {
+  z-index: 2;
+  background: var(--surface-1);
+  font-family: var(--sans);
+}
+.state-timeline tbody th.step .what {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+.state-timeline tbody th.step .num {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: 5px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.state-timeline tbody th.step .via {
+  margin-left: 6px;
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.state-timeline tbody th.step .trail {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+.state-timeline tbody th.step .trail .unhappy {
+  color: var(--amber);
+}
+/* The trail truncates from the end, which is exactly where the branch that
+   made a row a failure sits — so the row says so itself. */
+.state-timeline tbody tr.unhappy th.step .what {
+  color: var(--amber);
+}
+.state-timeline tbody tr.unhappy th.step {
+  box-shadow: inset 2px 0 0 #a07a3c;
+}
+.state-timeline tbody tr:hover th.step,
+.state-timeline tbody tr:hover td {
+  background: var(--surface-1);
+}
+.state-timeline tbody tr.selected th.step {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.state-timeline tbody tr.current th.step,
+.state-timeline tbody tr.current td {
+  background: var(--accent-soft);
+}
+
+/* A value carried down from an earlier row: a bar in its tone, so a column
+   reads as one continuous state until something moves it. */
+.state-carry {
+  display: block;
+  width: 3px;
+  height: 34px;
+  margin: 0 0 0 10px;
+  background: #2f5f93;
+  opacity: 0.7;
+}
+.state-carry.final {
+  background: #3d8a4f;
+}
+.state-carry.failure {
+  background: #a07a3c;
+}
+.state-carry.unmet {
+  background: var(--text-faint);
+}
+.empty-state code {
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--surface-2);
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: var(--text-dim);
+}
+
+/* ---------------------------------------------------------------- data view */
+
+.data-body {
+  background: var(--surface-0);
+  padding: 12px;
+}
+.access-scroll {
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+}
+.access-matrix {
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.access-matrix th,
+.access-matrix td {
+  border-bottom: 1px solid var(--border);
+  padding: 4px 6px;
+  text-align: left;
+  vertical-align: middle;
+}
+.access-matrix thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-1);
+  color: var(--text-faint);
+  font-weight: 500;
+  vertical-align: bottom;
+}
+/* Table names run up the column, so fifteen tables still fit across a pane. */
+.access-matrix thead th.table {
+  width: 26px;
+  min-width: 26px;
+  padding: 6px 2px;
+  border-left: 1px solid var(--border);
+}
+.access-matrix thead th.table span {
+  display: inline-block;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font: 10.5px var(--mono);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.access-matrix thead th.table.untouched span {
+  color: var(--text-faint);
+  opacity: 0.6;
+}
+.access-matrix thead th.table.undeclared span {
+  color: var(--amber);
+}
+/* Operation and payload columns stay put while the table columns scroll. */
+.access-matrix th.op {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  min-width: 190px;
+  max-width: 260px;
+  background: var(--surface-1);
+  font-weight: 400;
+}
+.access-matrix thead th.op {
+  z-index: 3;
+}
+.access-matrix tbody th.op {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.access-matrix tbody th.op .num {
+  min-width: 18px;
+  color: var(--text-faint);
+  font: 10.5px var(--mono);
+  text-align: right;
+}
+.access-matrix tbody th.op .what {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.access-matrix tbody th.op b {
+  font: 600 11px var(--mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.access-matrix tbody th.op .label {
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.access-matrix td.published {
+  min-width: 150px;
+  max-width: 240px;
+}
+.access-matrix .payloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font: 10.5px var(--mono);
+}
+.access-matrix .payload.sends {
+  color: #cfe3ff;
+}
+.access-matrix .payload.returns {
+  color: var(--text-dim);
+}
+.access-matrix .failures {
+  color: var(--amber);
+}
+.access-matrix .none {
+  color: var(--text-faint);
+}
+.access-matrix td.cell {
+  border-left: 1px solid var(--border);
+  padding: 2px;
+  text-align: center;
+}
+.access-matrix td.cell button {
+  display: inline-flex;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: none;
+  cursor: pointer;
+}
+.access-matrix td.cell button:hover,
+.access-matrix td.cell.selected button {
+  border-color: var(--accent);
+}
+.access-matrix tbody tr:hover th.op,
+.access-matrix tbody tr:hover td {
+  background: var(--surface-2);
+}
+.access-matrix tbody tr.selected th.op {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.access-matrix tbody tr.unhappy th.op .label,
+.access-matrix tbody tr.unhappy th.op b {
+  color: var(--amber);
+}
+
+/* One letter per operation, coloured so a column reads at a glance. */
+.crud {
+  display: inline-block;
+  min-width: 13px;
+  padding: 0 2px;
+  border-radius: 2px;
+  font: 600 10px var(--mono);
+  line-height: 14px;
+  text-align: center;
+  color: #0b0f16;
+}
+.crud.create {
+  background: var(--green);
+}
+.crud.read {
+  background: #6aa7e8;
+}
+.crud.update {
+  background: var(--amber);
+}
+.crud.delete {
+  background: var(--red);
+}
+
+.access-legend {
+  display: flex;
+  gap: 12px;
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.access-legend div {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.access-legend dd {
+  margin: 0;
+}
+.access-gaps {
+  margin-top: 12px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.access-gaps h4 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--amber);
+}
+.access-gaps ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.access-gaps code {
+  font-family: var(--mono);
+  color: var(--text);
 }

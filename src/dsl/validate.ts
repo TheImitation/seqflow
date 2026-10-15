@@ -18,6 +18,7 @@ const RESERVED_IDS = new Set([
   'opt',
   'end',
   'note',
+  'state',
   'model',
   'contract',
   'table',

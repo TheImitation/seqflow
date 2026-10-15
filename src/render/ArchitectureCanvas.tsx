@@ -14,7 +14,6 @@ import { ZoomControl } from '../components/ZoomControl'
 import { LayoutControl } from '../components/LayoutControl'
 import { useZoom } from '../components/useZoom'
 import { usePlaybackEngine } from '../playback/usePlayback'
-import { PaneCloseButton } from '../components/PaneRail'
 import { usePanels } from '../state/panels'
 import { Minimap } from './Minimap'
 import { useStore } from '../state/store'
@@ -205,7 +204,6 @@ export function ArchitectureCanvas({
         />
         <ZoomControl zoom={zoom} />
       </div>
-      <PaneCloseButton view="arch" />
     </div>
   )
 

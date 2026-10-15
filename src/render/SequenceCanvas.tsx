@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { contractByName, isAwsKind, type SequenceDoc } from '../dsl/ast'
+import {
+  contractByName,
+  isAwsKind,
+  type DataAccess,
+  type SequenceDoc,
+  type StateChange,
+} from '../dsl/ast'
+import { dataProse } from '../dsl/crud'
 import {
   insertMessage,
   insertNote,
@@ -22,7 +29,6 @@ import {
 import { ZoomControl } from '../components/ZoomControl'
 import { useZoom } from '../components/useZoom'
 import { usePlaybackEngine } from '../playback/usePlayback'
-import { PaneCloseButton } from '../components/PaneRail'
 import { usePanels } from '../state/panels'
 import { Minimap } from './Minimap'
 import { useStore } from '../state/store'
@@ -334,7 +340,6 @@ export function SequenceCanvas({
         <div className="pane-tools">
           <ZoomControl zoom={zoom} />
         </div>
-        <PaneCloseButton view="sequence" />
       </div>
       <div className="pane-body">
         <div className="canvas-scroll" ref={hostRef}>
@@ -1110,32 +1115,177 @@ function Notes({
 }) {
   return (
     <g>
-      {layout.notes.map((n) => (
-        <g key={n.noteId}>
-          <rect
-            className="note-box"
-            x={n.x}
-            y={n.y}
-            width={n.w}
-            height={n.h}
-            stroke={selection?.type === 'note' && selection.id === n.noteId ? 'var(--accent)' : undefined}
-            onPointerDown={(e) => {
-              if (e.button !== 0) return
-              e.stopPropagation()
-              onSelect({ type: 'note', id: n.noteId })
-            }}
-            onContextMenu={(e) => {
-              e.stopPropagation()
-              onMenu(e, n.noteId)
-            }}
-          >
-            <title>{n.note.text}</title>
-          </rect>
-          <text className="note-text" x={n.x + n.w / 2} y={n.y + n.h / 2 + 4} textAnchor="middle">
-            {truncate(n.note.text, Math.floor((n.w - 16) / 5.9))}
-          </text>
-        </g>
-      ))}
+      {layout.notes.map((n) =>
+        n.note.state ? (
+          <StatePill
+            key={n.noteId}
+            layout={n}
+            state={n.note.state}
+            selected={selection?.type === 'note' && selection.id === n.noteId}
+            onSelect={() => onSelect({ type: 'note', id: n.noteId })}
+            onMenu={(e) => onMenu(e, n.noteId)}
+          />
+        ) : n.note.data ? (
+          <DataPill
+            key={n.noteId}
+            layout={n}
+            access={n.note.data}
+            selected={selection?.type === 'note' && selection.id === n.noteId}
+            onSelect={() => onSelect({ type: 'note', id: n.noteId })}
+            onMenu={(e) => onMenu(e, n.noteId)}
+          />
+        ) : (
+          <ProseNote
+            key={n.noteId}
+            layout={n}
+            selected={selection?.type === 'note' && selection.id === n.noteId}
+            onSelect={() => onSelect({ type: 'note', id: n.noteId })}
+            onMenu={(e) => onMenu(e, n.noteId)}
+          />
+        ),
+      )}
+    </g>
+  )
+}
+
+function ProseNote({
+  layout: n,
+  selected,
+  onSelect,
+  onMenu,
+}: {
+  layout: SequenceLayout['notes'][number]
+  selected: boolean
+  onSelect: () => void
+  onMenu: (e: React.MouseEvent) => void
+}) {
+  return (
+    <g>
+      <rect
+        className="note-box"
+        x={n.x}
+        y={n.y}
+        width={n.w}
+        height={n.h}
+        stroke={selected ? 'var(--accent)' : undefined}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          e.stopPropagation()
+          onSelect()
+        }}
+        onContextMenu={(e) => {
+          e.stopPropagation()
+          onMenu(e)
+        }}
+      >
+        <title>{n.note.text}</title>
+      </rect>
+      <text
+        className="note-text"
+        x={n.x + n.w / 2}
+        y={n.y + n.h / 2 + 4 - ((n.lines.length - 1) * SEQ.noteLineH) / 2}
+        textAnchor="middle"
+      >
+        {n.lines.map((line, i) => (
+          <tspan key={i} x={n.x + n.w / 2} dy={i === 0 ? 0 : SEQ.noteLineH}>
+            {line}
+          </tspan>
+        ))}
+      </text>
+    </g>
+  )
+}
+
+/**
+ * A `State` line: the entity dimmed, the value it ends up in bright, and the
+ * value it leaves struck through the arrow — so a column of these down a
+ * lifeline reads as the data moving.
+ */
+/**
+ * A `Data` line: the table, then what the step does to it — square-cornered,
+ * so it never reads as a state pill beside one on the same lane.
+ */
+function DataPill({
+  layout: n,
+  access,
+  selected,
+  onSelect,
+  onMenu,
+}: {
+  layout: SequenceLayout['notes'][number]
+  access: DataAccess
+  selected: boolean
+  onSelect: () => void
+  onMenu: (e: React.MouseEvent) => void
+}) {
+  const cls = ['data-pill', n.isUnhappy ? 'unhappy' : '', selected ? 'selected' : '']
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <g
+      className={cls}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.stopPropagation()
+        onSelect()
+      }}
+      onContextMenu={(e) => {
+        e.stopPropagation()
+        onMenu(e)
+      }}
+    >
+      <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={3} />
+      <text x={n.x + n.w / 2} y={n.y + n.h / 2 + 4} textAnchor="middle">
+        <tspan className="table">{access.table} </tspan>
+        <tspan className="ops">{access.ops.join(' · ')}</tspan>
+      </text>
+      <title>{dataProse(access)}</title>
+    </g>
+  )
+}
+
+function StatePill({
+  layout: n,
+  state,
+  selected,
+  onSelect,
+  onMenu,
+}: {
+  layout: SequenceLayout['notes'][number]
+  state: StateChange
+  selected: boolean
+  onSelect: () => void
+  onMenu: (e: React.MouseEvent) => void
+}) {
+  const cls = ['state-pill', state.kind, n.isUnhappy ? 'unhappy' : '', selected ? 'selected' : '']
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <g
+      className={cls}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.stopPropagation()
+        onSelect()
+      }}
+      onContextMenu={(e) => {
+        e.stopPropagation()
+        onMenu(e)
+      }}
+    >
+      <rect x={n.x} y={n.y} width={n.w} height={n.h} rx={n.h / 2} />
+      <text x={n.x + n.w / 2} y={n.y + n.h / 2 + 4} textAnchor="middle">
+        <tspan className="entity">{state.entity} </tspan>
+        {state.kind === 'moves' && <tspan className="from">{state.from} → </tspan>}
+        {state.kind === 'creates' && <tspan className="from">→ </tspan>}
+        {state.kind === 'holds' && <tspan className="from">is </tspan>}
+        <tspan className="to">{state.to}</tspan>
+      </text>
+      <title>
+        {state.kind === 'holds'
+          ? `${state.entity} must already be ${state.to} here`
+          : n.note.text}
+      </title>
     </g>
   )
 }

@@ -237,12 +237,74 @@ export interface Block {
 
 export interface Note {
   id: string
+  /**
+   * For a state line this is parse metadata like `sourceLine`: the lane of the
+   * table the entity names, looked up after the whole file is read (tables
+   * come after the sequence). The serializer never writes it.
+   */
   over: string[]
+  /** For a state line, its canonical rendering — `formatState` — kept for
+   *  every surface that shows a note's text. */
   text: string
   order: number
   placement: 'over' | 'left' | 'right'
   parentBlock?: string
+  /**
+   * Set when this is a `State` line rather than prose. It lives on `Note`
+   * because in order-space it *is* one — a positioned step that is not a
+   * message — so every insert, move, wrap and delete in `edit.ts` already
+   * keeps it consistent.
+   */
+  state?: StateChange
+  /**
+   * Set when this is a `Data` line: which table the step it follows touches,
+   * and how. A `Note` for the same reason a `State` line is one.
+   */
+  data?: DataAccess
   sourceLine?: SourceLine
+}
+
+/** The four things an operation can do to a table, in the order they are written. */
+export const CRUD_OPS = ['create', 'read', 'update', 'delete'] as const
+export type CrudOp = (typeof CRUD_OPS)[number]
+
+/**
+ * What a `Data` line says about one table at its point in the sequence:
+ *
+ *   Data matches: create
+ *   Data applicants: read, update
+ *
+ * It names the operation's effect, not a state — a step can read a table
+ * without changing what it holds, which no `State` line can say.
+ */
+export interface DataAccess {
+  table: string
+  /** Never empty, never repeated, always in `CRUD_OPS` order. */
+  ops: CrudOp[]
+}
+
+/**
+ * What a `State` line claims about one entity at its point in the sequence.
+ *
+ * The three forms are kept apart because only two of them are transitions,
+ * and a lifecycle drawn from guesses about the third would be wrong:
+ *
+ *   State applicants: processing -> ready_for_analysis   moves
+ *   State applicants: -> processing                      creates
+ *   State campaigns: analysed                            holds
+ *
+ * `holds` is an invariant — a precondition the step relies on. It draws no
+ * transition, because the line before it in the file is often a different
+ * journey (an `opt` that is not the previous step), and inferring an edge from
+ * document order would invent one.
+ */
+export interface StateChange {
+  /** `table` (its `status` column) or `table.column`; anything else is free. */
+  entity: string
+  kind: 'moves' | 'creates' | 'holds'
+  /** Only for `moves`. */
+  from?: string
+  to: string
 }
 
 /* ---------------------------------------------------------------- contracts */

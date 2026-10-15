@@ -100,6 +100,11 @@ export const STYLED_PREFIXES = [
   'arrow-',
   'block-',
   'note-',
+  // A state line on the sequence canvas. Its tspans (`.entity`, `.from`,
+  // `.to`) are styled only through this, so it has to come along whole.
+  'state-pill',
+  // A data line, the same way: `.table` and `.ops` only style through it.
+  'data-pill',
   'contract-badge',
   'packet',
   'arch-node',
