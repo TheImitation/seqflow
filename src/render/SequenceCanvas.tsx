@@ -86,7 +86,7 @@ export function SequenceCanvas({
   const ctx = useContextMenu()
 
   const { current, index, progress } = usePlaybackEngine()
-  const layout = useMemo(() => layoutSequence(doc), [doc])
+  const layout = useMemo(() => layoutSequence(doc, { showNotes }), [doc, showNotes])
 
   const svgRef = useRef<SVGSVGElement | null>(null)
   const [drag, setDragState] = useState<Drag>(null)
@@ -374,17 +374,15 @@ export function SequenceCanvas({
                 ctx.open(e, blockMenu(deps, block))
               }}
             />
-            {showNotes && (
-              <Notes
-                layout={layout}
-                selection={selection}
-                onSelect={select}
-                onMenu={(e, noteId) => {
-                  select({ type: 'note', id: noteId })
-                  ctx.open(e, noteMenu(deps, noteId, { here: 'sequence' }))
-                }}
-              />
-            )}
+            <Notes
+              layout={layout}
+              selection={selection}
+              onSelect={select}
+              onMenu={(e, noteId) => {
+                select({ type: 'note', id: noteId })
+                ctx.open(e, noteMenu(deps, noteId, { here: 'sequence' }))
+              }}
+            />
 
         {layout.lanes.map((lane) => (
           <g key={`ll-${lane.id}`}>

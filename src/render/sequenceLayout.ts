@@ -134,7 +134,11 @@ export interface SequenceLayout {
 
 /* ------------------------------------------------------------------ layout */
 
-export function layoutSequence(doc: SequenceDoc): SequenceLayout {
+export function layoutSequence(
+  doc: SequenceDoc,
+  options: { showNotes?: boolean } = {},
+): SequenceLayout {
+  const showNotes = options.showNotes ?? true
   const longest = doc.participants.reduce((n, p) => Math.max(n, p.label.length), 4)
   const laneW = clamp(longest * SEQ.charW + 54, SEQ.laneMin, SEQ.laneMax)
 
@@ -223,64 +227,71 @@ export function layoutSequence(doc: SequenceDoc): SequenceLayout {
         // A pill on the lane of the table it is about — the UML state
         // invariant — or across the middle when the entity is not a table.
         // A data line is the same shape: one table, one short phrase.
+        // Hidden, it takes no vertical space — but still touches its lanes
+        // and leaves an insertion slot, so the layout otherwise reads the
+        // same as it would with notes shown.
         const n = node.note
-        const xs = n.over.map(laneX)
-        const nw = Math.max(96, n.text.length * SEQ.charW * 0.9 + 28)
-        const cx = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : width / 2
-        const nx = clamp(cx - nw / 2, 8, Math.max(8, width - nw - 8))
-        notes.push({
-          noteId: n.id,
-          note: n,
-          x: nx,
-          y: y + 6,
-          w: nw,
-          h: SEQ.stateH - 12,
-          lines: [n.text],
-          isUnhappy: messageIsOnUnhappyPath(doc, n),
-        })
         touch(...n.over)
-        y += SEQ.stateH
+        if (showNotes) {
+          const xs = n.over.map(laneX)
+          const nw = Math.max(96, n.text.length * SEQ.charW * 0.9 + 28)
+          const cx = xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : width / 2
+          const nx = clamp(cx - nw / 2, 8, Math.max(8, width - nw - 8))
+          notes.push({
+            noteId: n.id,
+            note: n,
+            x: nx,
+            y: y + 6,
+            w: nw,
+            h: SEQ.stateH - 12,
+            lines: [n.text],
+            isUnhappy: messageIsOnUnhappyPath(doc, n),
+          })
+          y += SEQ.stateH
+        }
         continue
       }
 
       if (node.kind === 'note') {
         const n = node.note
         const ids = n.over.length ? n.over : []
-        const xs = ids.map(laneX)
-        let nx: number
-        let nw: number
-        if (!xs.length) {
-          nx = SEQ.marginX
-          nw = Math.min(320, width - SEQ.marginX * 2)
-        } else if (n.placement === 'left') {
-          nw = clamp(n.text.length * SEQ.charW + 24, 140, SEQ.noteSideMaxW)
-          nx = Math.min(...xs) - nw - 12
-        } else if (n.placement === 'right') {
-          nw = clamp(n.text.length * SEQ.charW + 24, 140, SEQ.noteSideMaxW)
-          nx = Math.max(...xs) + 12
-        } else {
-          const lo = Math.min(...xs)
-          const hi = Math.max(...xs)
-          nw = Math.max(hi - lo + 120, Math.min(n.text.length * SEQ.charW + 28, SEQ.noteMaxW))
-          nx = (lo + hi) / 2 - nw / 2
-        }
-        // Never wider than the diagram, or the clamp below cannot hold it.
-        nw = Math.min(nw, Math.max(140, width - 16))
-        nx = clamp(nx, 8, Math.max(8, width - nw - 8))
-        const lines = wrapNoteText(n.text, Math.floor((nw - 16) / SEQ.noteCharW))
-        const extra = (lines.length - 1) * SEQ.noteLineH
-        notes.push({
-          noteId: n.id,
-          note: n,
-          x: nx,
-          y: y + 6,
-          w: nw,
-          h: SEQ.noteH - 12 + extra,
-          lines,
-          isUnhappy: false,
-        })
         touch(...ids)
-        y += SEQ.noteH + extra
+        if (showNotes) {
+          const xs = ids.map(laneX)
+          let nx: number
+          let nw: number
+          if (!xs.length) {
+            nx = SEQ.marginX
+            nw = Math.min(320, width - SEQ.marginX * 2)
+          } else if (n.placement === 'left') {
+            nw = clamp(n.text.length * SEQ.charW + 24, 140, SEQ.noteSideMaxW)
+            nx = Math.min(...xs) - nw - 12
+          } else if (n.placement === 'right') {
+            nw = clamp(n.text.length * SEQ.charW + 24, 140, SEQ.noteSideMaxW)
+            nx = Math.max(...xs) + 12
+          } else {
+            const lo = Math.min(...xs)
+            const hi = Math.max(...xs)
+            nw = Math.max(hi - lo + 120, Math.min(n.text.length * SEQ.charW + 28, SEQ.noteMaxW))
+            nx = (lo + hi) / 2 - nw / 2
+          }
+          // Never wider than the diagram, or the clamp below cannot hold it.
+          nw = Math.min(nw, Math.max(140, width - 16))
+          nx = clamp(nx, 8, Math.max(8, width - nw - 8))
+          const lines = wrapNoteText(n.text, Math.floor((nw - 16) / SEQ.noteCharW))
+          const extra = (lines.length - 1) * SEQ.noteLineH
+          notes.push({
+            noteId: n.id,
+            note: n,
+            x: nx,
+            y: y + 6,
+            w: nw,
+            h: SEQ.noteH - 12 + extra,
+            lines,
+            isUnhappy: false,
+          })
+          y += SEQ.noteH + extra
+        }
         continue
       }
 

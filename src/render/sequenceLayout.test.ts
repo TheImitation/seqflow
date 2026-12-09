@@ -55,3 +55,21 @@ describe('layoutSequence notes', () => {
     expect(layoutSequence(doc('short')).notes[0].h).toBe(SEQ.noteH - 12)
   })
 })
+
+describe('layoutSequence with notes switched off', () => {
+  const doc = parse(
+    `sequenceDiagram\n  participant A\n  participant B\n  A->>B: one\n  Note over A,B: a note\n  A->>B: two\n`,
+  ).doc
+
+  it('draws no note boxes', () => {
+    expect(layoutSequence(doc, { showNotes: false }).notes).toEqual([])
+  })
+
+  it('closes up the space the note would have taken', () => {
+    const shown = layoutSequence(doc)
+    const hidden = layoutSequence(doc, { showNotes: false })
+    const gap = (l: typeof shown) => l.arrows[1].y - l.arrows[0].y
+    expect(gap(hidden)).toBeLessThan(gap(shown))
+    expect(gap(shown) - gap(hidden)).toBe(SEQ.noteH)
+  })
+})
