@@ -1,7 +1,6 @@
 import { useMemo } from 'react'
 import { CRUD_OPS, type CrudOp } from '../dsl/ast'
 import {
-  dataProse,
   deriveAccess,
   GAP_TEXT,
   opLetters,
@@ -9,6 +8,7 @@ import {
   type Operation,
   type Published,
   type TableAccess,
+  touchText,
 } from '../dsl/crud'
 import { shortStep, stepNumber } from '../dsl/states'
 import { ContextMenu } from '../components/ContextMenu'
@@ -124,7 +124,9 @@ export function DataView({
                   op={op}
                   tables={matrix.tables}
                   selectedNote={selectedNote}
+                  selectedMessage={selection?.type === 'message' ? selection.id : undefined}
                   onSelect={(id) => select({ type: 'note', id })}
+                  onSelectStep={(id) => select({ type: 'message', id })}
                 />
               ))}
             </tbody>
@@ -164,19 +166,29 @@ function OperationRow({
   op,
   tables,
   selectedNote,
+  selectedMessage,
   onSelect,
+  onSelectStep,
 }: {
   op: Operation
   tables: TableAccess[]
   selectedNote?: string
+  selectedMessage?: string
   onSelect: (noteId: string) => void
+  onSelectStep: (messageId: string) => void
 }) {
-  const selected = op.lines.some((l) => l.note.id === selectedNote)
+  const selected =
+    op.lines.some((l) => l.note.id === selectedNote) || (!!op.id && op.id === selectedMessage)
   const num = stepNumber(op.message)
   const name = op.message?.contractRef
   return (
     <tr className={`${op.isUnhappy ? 'unhappy' : ''}${selected ? ' selected' : ''}`}>
-      <th className="op" title={op.message?.label} data-step={op.message?.id}>
+      <th
+        className={`op${op.message ? ' pickable' : ''}`}
+        title={op.message ? `${op.message.label}\nClick to inspect the columns it touches` : undefined}
+        onClick={() => op.message && onSelectStep(op.message.id)}
+        data-step={op.message?.id}
+      >
         {num && <span className="num">{num}</span>}
         <span className="what">
           {name ? <b>{name}</b> : null}
@@ -189,6 +201,8 @@ function OperationRow({
       {tables.map((t) => {
         const ops = op.tables.get(t.table)
         if (!ops) return <td key={t.table} className="cell" />
+        const touch = op.columns.get(t.table) ?? {}
+        const named = ops.some((x) => Array.isArray(touch[x]))
         const line = op.lines.find((l) => l.access.table === t.table)
         const lineSelected = op.lines.some(
           (l) => l.access.table === t.table && l.note.id === selectedNote,
@@ -198,13 +212,14 @@ function OperationRow({
             <button
               onClick={() => line && onSelect(line.note.id)}
               data-note={line?.note.id}
-              title={`${name || shortStep(op.message?.label) || 'This step'}: ${dataProse({ table: t.table, ops })}`}
+              title={`${name || shortStep(op.message?.label) || 'This step'}: ${t.table} — ${touchText(touch)}`}
             >
               {ops.map((x: CrudOp) => (
                 <span key={x} className={`crud ${x}`}>
                   {opLetters([x])}
                 </span>
               ))}
+              {named && <span className="named" aria-hidden />}
             </button>
           </td>
         )

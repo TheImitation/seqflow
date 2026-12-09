@@ -5,6 +5,8 @@ import {
   type Contract,
   type CrudOp,
   type DataAccess,
+  type DataModelField,
+  type DatabaseTable,
   type Message,
   type Note,
   type SequenceDoc,
@@ -47,29 +49,66 @@ const OP_WORDS: Record<string, CrudOp[]> = {
   d: ['delete'],
 }
 
+/** A column name, dotted to reach into an object column: `lexical_parameters.ngram_min`. */
+const COLUMN = /^[A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*$/
+/** One operation, optionally with the columns it names: `update (status, claimed_at)`. */
+const GROUP = /([A-Za-z]+)\s*(?:\(([^()]*)\))?/y
+
 /**
- * The part of a `Data` line after its colon — words separated by commas or
- * spaces, in any order. Undefined when any word is not an operation, so the
- * parser can name the line rather than keep half of it.
+ * The part of a `Data` line after its colon — operations separated by commas
+ * or spaces, in any order, each optionally followed by the columns it
+ * touches in brackets. Undefined when anything is not an operation or a
+ * column name, so the parser can name the line rather than keep half of it.
  */
 export function parseDataBody(table: string, body: string): DataAccess | undefined {
-  const words = body
-    .split(/[\s,]+/)
-    .map((w) => w.trim().toLowerCase())
-    .filter(Boolean)
-  if (!words.length) return undefined
-  const ops = new Set<CrudOp>()
-  for (const word of words) {
-    const meant = OP_WORDS[word]
-    if (!meant) return undefined
-    for (const op of meant) ops.add(op)
+  const named = new Map<CrudOp, Set<string>>()
+  const whole = new Set<CrudOp>()
+  let at = 0
+  const skip = () => {
+    while (at < body.length && /[\s,]/.test(body[at])) at++
   }
-  return { table, ops: CRUD_OPS.filter((op) => ops.has(op)) }
+  skip()
+  if (at >= body.length) return undefined
+  while (at < body.length) {
+    GROUP.lastIndex = at
+    const m = GROUP.exec(body)
+    if (!m) return undefined
+    at = GROUP.lastIndex
+    const meant = OP_WORDS[m[1].toLowerCase()]
+    if (!meant) return undefined
+    const columns = m[2] === undefined ? undefined : m[2].split(/[\s,]+/).filter(Boolean)
+    if (columns && (!columns.length || !columns.every((c) => COLUMN.test(c)))) return undefined
+    for (const op of meant) {
+      if (!columns) {
+        whole.add(op)
+        continue
+      }
+      const set = named.get(op) ?? new Set<string>()
+      for (const c of columns) set.add(c)
+      named.set(op, set)
+    }
+    skip()
+  }
+
+  const ops = CRUD_OPS.filter((op) => whole.has(op) || named.has(op))
+  // Saying an operation once without columns means the whole row, and that
+  // wins over any list given for it elsewhere on the line.
+  const columns: Partial<Record<CrudOp, string[]>> = {}
+  for (const op of ops) {
+    if (!whole.has(op)) columns[op] = [...named.get(op)!]
+  }
+  return Object.keys(columns).length ? { table, ops, columns } : { table, ops }
+}
+
+/** One operation as the DSL spells it: `update (status, claimed_at)`. */
+function opBody(access: DataAccess, op: CrudOp): string {
+  const columns = access.columns?.[op]
+  return columns?.length ? `${op} (${columns.join(', ')})` : op
 }
 
 /** The DSL spelling after the colon — what `parseDataBody` reads back. */
 export function dataBody(access: DataAccess): string {
-  return access.ops.join(', ')
+  return access.ops.map((op) => opBody(access, op)).join(', ')
 }
 
 /** How a data line reads as a note's text and in the inspector. */
@@ -97,7 +136,10 @@ const PAST: Record<CrudOp, string> = {
  * note. No colon, which both read as a separator.
  */
 export function dataProse(access: DataAccess): string {
-  const words = access.ops.map((op) => PAST[op])
+  const words = access.ops.map((op) => {
+    const columns = access.columns?.[op]
+    return columns?.length ? `${PAST[op]} (${columns.join(', ')})` : PAST[op]
+  })
   const said = words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]
   return `${access.table} ${said}`
 }
@@ -110,15 +152,50 @@ export function dataNotes(doc: SequenceDoc): (Note & { data: DataAccess })[] {
     .sort((a, z) => a.order - z.order)
 }
 
-/** A line naming a table the document does not declare. */
+/**
+ * Lines naming a table the document does not declare, a column that table
+ * does not have, or columns for a delete — which removes the row, so a
+ * column list on one says something that cannot happen.
+ */
 export function dataIssues(doc: SequenceDoc): { line: number; message: string }[] {
-  const names = new Set(doc.tables.map((t) => t.name))
-  return dataNotes(doc)
-    .filter((n) => !names.has(n.data.table))
-    .map((n) => ({
-      line: n.sourceLine ?? 0,
-      message: `Data line names "${n.data.table}", but there is no table "${n.data.table}".`,
-    }))
+  const issues: { line: number; message: string }[] = []
+  for (const n of dataNotes(doc)) {
+    const line = n.sourceLine ?? 0
+    const table = doc.tables.find((t) => t.name === n.data.table)
+    if (!table) {
+      issues.push({
+        line,
+        message: `Data line names "${n.data.table}", but there is no table "${n.data.table}".`,
+      })
+      continue
+    }
+    if (n.data.columns?.delete?.length) {
+      issues.push({
+        line,
+        message: `Data line for "${table.name}" lists columns for delete, which removes the whole row.`,
+      })
+    }
+    const unknown = new Set<string>()
+    for (const op of n.data.ops) {
+      for (const c of n.data.columns?.[op] ?? []) if (!columnOf(table, c)) unknown.add(c)
+    }
+    for (const c of unknown) {
+      issues.push({ line, message: `Data line names "${table.name}.${c}", but "${table.name}" has no column "${c}".` })
+    }
+  }
+  return issues
+}
+
+/** The column a possibly dotted name reaches, through object columns' children. */
+export function columnOf(table: DatabaseTable, name: string): DataModelField | undefined {
+  let fields: DataModelField[] | undefined = table.columns
+  let found: DataModelField | undefined
+  for (const part of name.split('.')) {
+    found = fields?.find((f) => f.name === part)
+    if (!found) return undefined
+    fields = found.children
+  }
+  return found
 }
 
 /** The lane a data line is drawn on: the participant that owns its table. */
@@ -210,8 +287,20 @@ export interface Operation {
   lines: AccessLine[]
   /** Table name → what this operation does to it. */
   tables: Map<string, CrudOp[]>
+  /** Table name → the columns each of those operations touches. */
+  columns: Map<string, TableTouch>
   /** Every line of it sits on a failure branch. */
   isUnhappy: boolean
+}
+
+/** The columns an operation names for one table, or `'row'` for the whole row. */
+export type ColumnSpec = string[] | 'row'
+export type TableTouch = Partial<Record<CrudOp, ColumnSpec>>
+
+/** One declared column, and which operations do each thing to it. */
+export interface ColumnUse {
+  column: DataModelField
+  by: Record<CrudOp, Operation[]>
 }
 
 export type AccessGapKind = 'untouched' | 'never-created' | 'never-read'
@@ -223,6 +312,13 @@ export interface TableAccess {
   participantId?: string
   /** Which operations do each thing to it, in sequence order. */
   by: Record<CrudOp, Operation[]>
+  /**
+   * Its declared columns, each with the operations that touch it — the
+   * makeshift schema of what is published to the table. A whole-row
+   * operation touches every column; a dotted name counts toward the object
+   * column it reaches into.
+   */
+  columns: ColumnUse[]
   gaps: AccessGapKind[]
 }
 
@@ -283,6 +379,7 @@ export function deriveAccess(doc: SequenceDoc): AccessMatrix {
         published: contract ? publishedBy(doc, contract) : undefined,
         lines: [],
         tables: new Map(),
+        columns: new Map(),
         isUnhappy: true,
       }
       byId.set(id, op)
@@ -295,6 +392,9 @@ export function deriveAccess(doc: SequenceDoc): AccessMatrix {
       note.data.table,
       CRUD_OPS.filter((x) => had.has(x)),
     )
+    const touch = op.columns.get(note.data.table) ?? {}
+    for (const x of note.data.ops) touch[x] = mergeSpec(touch[x], note.data.columns?.[x] ?? 'row')
+    op.columns.set(note.data.table, touch)
   }
 
   // Sequence order: the step's own position, and lines that follow no step first.
@@ -317,16 +417,60 @@ export function deriveAccess(doc: SequenceDoc): AccessMatrix {
     if (notes.length && !touched) gaps.push('untouched')
     if (touched && !by.create.length) gaps.push('never-created')
     if ((by.create.length || by.update.length) && !by.read.length) gaps.push('never-read')
+    const declared = doc.tables.find((t) => t.name === table)
     return {
       table,
-      declared: doc.tables.some((t) => t.name === table),
+      declared: !!declared,
       participantId: laneOfTable(doc, table),
       by,
+      columns: declared ? columnUses(declared, operations) : [],
       gaps,
     }
   })
 
   return { operations, tables, lineCount: notes.length }
+}
+
+/** A list wins nothing over a whole row; two lists are their union, in order. */
+function mergeSpec(a: ColumnSpec | undefined, b: ColumnSpec): ColumnSpec {
+  if (!a) return b === 'row' ? 'row' : [...b]
+  if (a === 'row' || b === 'row') return 'row'
+  return [...a, ...b.filter((c) => !a.includes(c))]
+}
+
+function columnUses(table: DatabaseTable, operations: Operation[]): ColumnUse[] {
+  return table.columns.map((column) => {
+    const by: Record<CrudOp, Operation[]> = { create: [], read: [], update: [], delete: [] }
+    for (const op of operations) {
+      const touch = op.columns.get(table.name)
+      if (!touch) continue
+      for (const x of CRUD_OPS) {
+        const spec = touch[x]
+        if (!spec) continue
+        if (spec === 'row' || spec.some((c) => c.split('.')[0] === column.name)) by[x].push(op)
+      }
+    }
+    return { column, by }
+  })
+}
+
+/** `create, update (status, attempts)` — one table's touch on one line. */
+export function touchText(touch: TableTouch): string {
+  return CRUD_OPS.filter((x) => touch[x])
+    .map((x) => {
+      const spec = touch[x]!
+      return spec === 'row' ? x : `${x} (${spec.join(', ')})`
+    })
+    .join(', ')
+}
+
+/** Whether an operation's touch on a table reaches one column, and how. */
+export function touchesColumn(touch: TableTouch | undefined, column: string): CrudOp[] {
+  if (!touch) return []
+  return CRUD_OPS.filter((x) => {
+    const spec = touch[x]
+    return spec === 'row' || !!spec?.some((c) => c.split('.')[0] === column)
+  })
 }
 
 export const GAP_TEXT: Record<AccessGapKind, string> = {

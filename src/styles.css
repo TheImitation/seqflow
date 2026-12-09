@@ -3319,3 +3319,60 @@ button.state-chip:hover {
   font-family: var(--mono);
   color: var(--text);
 }
+/* A dot on a cell whose line names columns rather than the whole row. */
+.access-matrix td.cell button .named {
+  width: 4px;
+  height: 4px;
+  margin-left: 1px;
+  align-self: flex-start;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.access-matrix tbody th.op.pickable {
+  cursor: pointer;
+}
+
+/* The makeshift schema of what an operation touches, in the inspector. */
+.access-schema + .access-schema {
+  margin-top: 10px;
+}
+.access-schema-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.access-schema-head code {
+  font: 600 11.5px var(--mono);
+  color: var(--text);
+}
+.access-schema-head .touch {
+  font: 10.5px var(--mono);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.access-schema-head:hover code {
+  color: var(--accent);
+}
+.access-schema td.ops {
+  white-space: nowrap;
+  text-align: right;
+}
+.access-schema td.ops .crud + .crud {
+  margin-left: 2px;
+}
+.access-schema tr.untouched td {
+  opacity: 0.45;
+}
+.line-columns th .crud {
+  font-size: 9.5px;
+}

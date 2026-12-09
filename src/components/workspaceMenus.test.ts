@@ -92,6 +92,9 @@ function explorer(): ExplorerActions {
     toggleProject: vi.fn(),
     setAllExpanded: vi.fn(),
     switchTo: vi.fn(),
+    rename: vi.fn(),
+    duplicate: vi.fn(),
+    remove: vi.fn(),
     closeExplorer: vi.fn(),
   }
 }
@@ -147,6 +150,45 @@ describe('explorer menus', () => {
       ['p_b#dsl', 'p_b'],
       ['p_b#arch', 'p_b'],
     ])
+  })
+
+  it('renames, duplicates and deletes any project, open or not', () => {
+    for (const current of [true, false]) {
+      const actions = explorer()
+      const menu = projectRowMenu(actions, {
+        projectId: 'p_b',
+        name: 'Other',
+        expanded: false,
+        current,
+        docIds: ['p_b#dsl'],
+        openIds: [],
+        onlyPanes: false,
+      })
+      for (const label of ['Rename…', 'Duplicate', 'Delete…']) {
+        expect(find(menu, label).disabled).toBeFalsy()
+        find(menu, label).onSelect!()
+      }
+      expect(actions.rename).toHaveBeenCalledWith('p_b', 'Other')
+      expect(actions.duplicate).toHaveBeenCalledWith('p_b')
+      expect(actions.remove).toHaveBeenCalledWith('p_b', 'Other')
+    }
+  })
+
+  it('marks delete as dangerous and leaves it to a confirmation', () => {
+    const menu = projectRowMenu(explorer(), {
+      projectId: 'p_a',
+      name: 'Demo',
+      expanded: true,
+      current: true,
+      docIds: ['p_a#dsl'],
+      openIds: ['p_a#dsl'],
+      onlyPanes: true,
+    })
+    const remove = find(menu, 'Delete…')
+    expect(remove.danger).toBe(true)
+    // Destructive actions sit apart from the rest.
+    const section = menu.find((s) => s.items.includes(remove))!
+    expect(section.items.map((i) => i.id)).toEqual(['rename', 'duplicate', 'delete'])
   })
 
   it('expands and collapses everything from empty space', () => {

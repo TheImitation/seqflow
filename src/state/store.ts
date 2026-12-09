@@ -63,6 +63,8 @@ export interface AppState extends Derived {
   focusPath: { id: string; messageIds: Set<string> } | null
   archDirection: 'LR' | 'TB'
   schemaDirection: 'LR' | 'TB'
+  /** Sequence view: whether note boxes are drawn. A display preference, not document state. */
+  showNotes: boolean
   playback: PlaybackState
   past: string[]
   future: string[]
@@ -107,6 +109,7 @@ export interface AppState extends Derived {
   extendSelection: (selection: Selection) => void
   setArchDirection: (direction: 'LR' | 'TB') => void
   setSchemaDirection: (direction: 'LR' | 'TB') => void
+  toggleShowNotes: () => void
   setSuggestingFor: (messageId: string | null) => void
   setFocusPath: (path: { id: string; messageIds: string[] } | null) => void
 
@@ -138,6 +141,7 @@ export const useStore = create<AppState>((set, get) => ({
   archDirection: 'TB',
   // Same reasoning as archDirection — also the more conventional ERD layout.
   schemaDirection: 'TB',
+  showNotes: true,
   playback: { playing: false, index: -1, speed: 1.4, branchChoice: {} },
   past: [],
   future: [],
@@ -222,6 +226,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   setArchDirection: (archDirection) => set({ archDirection }),
   setSchemaDirection: (schemaDirection) => set({ schemaDirection }),
+  toggleShowNotes: () => set((s) => ({ showNotes: !s.showNotes })),
   setSuggestingFor: (suggestingFor) => set({ suggestingFor }),
   setFocusPath: (path) =>
     set({

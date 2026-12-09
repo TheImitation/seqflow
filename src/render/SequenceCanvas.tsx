@@ -81,6 +81,8 @@ export function SequenceCanvas({
   const extendSelection = useStore((s) => s.extendSelection)
   const anchorId = useStore((s) => s.anchorId)
   const mutate = useStore((s) => s.mutate)
+  const showNotes = useStore((s) => s.showNotes)
+  const toggleShowNotes = useStore((s) => s.toggleShowNotes)
   const ctx = useContextMenu()
 
   const { current, index, progress } = usePlaybackEngine()
@@ -355,7 +357,12 @@ export function SequenceCanvas({
             onContextMenu={(e) => {
               if (e.target !== e.currentTarget) return
               select(null)
-              ctx.open(e, canvasMenu(deps, [viewSection(zoom)]))
+              ctx.open(
+                e,
+                canvasMenu(deps, [
+                  viewSection(zoom, { shown: showNotes, toggle: toggleShowNotes }),
+                ]),
+              )
             }}
           >
             <Blocks
@@ -367,15 +374,17 @@ export function SequenceCanvas({
                 ctx.open(e, blockMenu(deps, block))
               }}
             />
-            <Notes
-              layout={layout}
-              selection={selection}
-              onSelect={select}
-              onMenu={(e, noteId) => {
-                select({ type: 'note', id: noteId })
-                ctx.open(e, noteMenu(deps, noteId, { here: 'sequence' }))
-              }}
-            />
+            {showNotes && (
+              <Notes
+                layout={layout}
+                selection={selection}
+                onSelect={select}
+                onMenu={(e, noteId) => {
+                  select({ type: 'note', id: noteId })
+                  ctx.open(e, noteMenu(deps, noteId, { here: 'sequence' }))
+                }}
+              />
+            )}
 
         {layout.lanes.map((lane) => (
           <g key={`ll-${lane.id}`}>

@@ -248,12 +248,18 @@ Poller->>RDS: (21) Write the campaign's matches @SaveMatches
 RDS-->>Poller: Matches written
 Data matches: create
 Data match_chunk_pairs: create
-Data analysis_configs: read
+Data analysis_configs: read (cosine_amber, lexical_amber)
 ```
 
 The operations are `create`, `read`, `update` and `delete`, in any order and
 any combination, separated by commas or spaces; `insert`, `select` and
 `upsert` (create and update) are accepted and written back as the four words.
+Any operation can name the columns it touches in brackets —
+`read (application_id, attempts), update (status, claimed_at)` — and a dotted
+name reaches into an object column (`lexical_parameters.ngram_min`). An
+operation with no list touches the whole row, which is what a plain `create`
+means; a `delete` always does, so a list on one is a warning, as is a column
+the table does not have.
 A line naming a table the document does not declare is a parse warning. Like
 a state line, it attaches to the step it follows — a reply is traced back to
 the request it answers — and is drawn on the lane of the participant that owns
@@ -266,7 +272,17 @@ per operation — **C**, **R**, **U**, **D**. Beside each operation is what it
 return, with their fields on hover. Underneath, the gaps: tables nothing
 touches, tables something reads or writes but nothing creates (seeded, or a
 line is missing), and tables written but never read. Clicking a cell selects
-its line.
+its line; a dot on a cell means the line names columns rather than the whole
+row.
+
+Clicking an operation selects its step, and the inspector shows a **makeshift
+schema** of what it publishes: every table it touches, each touched column
+with its type and a letter per operation (*every column* shows the rest,
+dimmed). A selected `Data` line gets a grid of the table's columns with a tick
+per operation — every box ticked is the whole row, and unticking one writes the
+list of the rest. The report's **Data access** section carries the columns
+too, plus a **By column** table per touched table: each column and the
+operations that create, read, update and delete it.
 
 Right-click an arrow → **Record data access ▸ table ▸ operation** adds a line,
 or toggles that operation on the line the step already has for the table.

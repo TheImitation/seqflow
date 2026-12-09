@@ -14,6 +14,7 @@ import {
   deriveAccess,
   GAP_TEXT,
   payloadText,
+  touchText,
   type Operation,
   type Published,
 } from '../dsl/crud'
@@ -558,7 +559,7 @@ function pushAccess(blocks: ReportBlock[], input: ReportInput): void {
       stepNumber(op.message) ?? '—',
       operationName(op) + (op.isUnhappy ? ' (failure path)' : ''),
       publishedText(op.published),
-      [...op.tables].map(([table, ops]) => `${table} (${ops.join(', ')})`).join('; '),
+      [...op.columns].map(([table, touch]) => `${table} (${touchText(touch)})`).join('; '),
     ]),
   })
 
@@ -575,6 +576,31 @@ function pushAccess(blocks: ReportBlock[], input: ReportInput): void {
 
   const gaps = matrix.tables.flatMap((t) => t.gaps.map((gap) => `${t.table}: ${GAP_TEXT[gap]}.`))
   if (gaps.length) blocks.push({ kind: 'bullets', items: gaps })
+
+  // The attributes themselves: for every table something touches, each of
+  // its columns and the operations that do each thing to it. A whole-row
+  // create or read counts for every column; a named list only for its own.
+  const touchedTables = matrix.tables.filter((t) => t.columns.length && !t.gaps.includes('untouched'))
+  if (!touchedTables.length) return
+  blocks.push({ kind: 'heading', level: 2, text: 'By column' })
+  blocks.push({
+    kind: 'para',
+    text:
+      'Each column of every table an operation touches. Where a line names no columns the ' +
+      'operation counts for the whole row; columns nothing touches are the ones no line reaches.',
+  })
+  for (const t of touchedTables) {
+    blocks.push({ kind: 'heading', level: 3, text: t.table })
+    blocks.push({
+      kind: 'table',
+      head: ['Column', 'Type', ...CRUD_OPS.map((op) => op[0].toUpperCase() + op.slice(1))],
+      rows: t.columns.map((use) => [
+        use.column.name,
+        fieldType(use.column),
+        ...CRUD_OPS.map((op) => use.by[op].map(operationName).join(', ') || '—'),
+      ]),
+    })
+  }
 }
 
 function operationName(op: Operation): string {

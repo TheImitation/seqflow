@@ -20,6 +20,7 @@ import {
   type Transport,
 } from '../dsl/ast'
 import { DatabaseSchema, TableCard } from './DatabaseSchema'
+import { LineColumns, OperationSchema } from './DataAccessSchema'
 import {
   insertMessage,
   moveParticipant,
@@ -34,7 +35,7 @@ import { DraftField } from '../components/DraftField'
 import { useDismiss } from '../components/useDismiss'
 import { validateContractName, validateParticipantId } from '../dsl/validate'
 import { resolveEntity, stateTargets, walkStates, choiceReaching } from '../dsl/states'
-import { dataProse, laneOfTable } from '../dsl/crud'
+import { dataProse, formatData, laneOfTable } from '../dsl/crud'
 import { moveNote } from '../components/menus'
 import { paneIds, usePanels } from '../state/panels'
 import { makeDocId, shortLabelOf, type ViewKind } from '../state/docId'
@@ -324,6 +325,8 @@ function MessagePanel({ message }: { message: Message }) {
       </section>
 
       {contract && <ContractEditor contract={contract} />}
+
+      <OperationSchema messageId={message.id} />
 
       <section className="section">
         <header>Failure modes</header>
@@ -1321,18 +1324,25 @@ function DataPanel({ id }: { id: string }) {
   const names = doc.tables.map((t) => t.name)
   if (!names.includes(data.table)) names.unshift(data.table)
   const lane = laneOfTable(doc, data.table)
+  const table = doc.tables.find((t) => t.name === data.table)
 
-  const patch = (next: Partial<typeof data>) =>
+  /** Replaces the line's access whole, so a dropped column list never lingers. */
+  const write = (next: typeof data) =>
     mutate((draft) => {
       const n = draft.notes.find((x) => x.id === id)
-      if (n?.data) n.data = { ...n.data, ...next }
+      if (n?.data) n.data = next
     })
 
   const toggle = (op: (typeof CRUD_OPS)[number], on: boolean) => {
     const set = new Set(data.ops)
     if (on) set.add(op)
     else set.delete(op)
-    if (set.size) patch({ ops: CRUD_OPS.filter((x) => set.has(x)) })
+    if (!set.size) return
+    const ops = CRUD_OPS.filter((x) => set.has(x))
+    const columns = Object.fromEntries(
+      Object.entries(data.columns ?? {}).filter(([x]) => set.has(x as typeof op)),
+    )
+    write(Object.keys(columns).length ? { table: data.table, ops, columns } : { table: data.table, ops })
   }
 
   return (
@@ -1341,7 +1351,11 @@ function DataPanel({ id }: { id: string }) {
       <div className="content">
         <label className="field">
           <span>TABLE</span>
-          <select value={data.table} onChange={(e) => patch({ table: e.target.value })}>
+          {/* Another table's columns would not exist on this one, so a switch drops the lists. */}
+          <select
+            value={data.table}
+            onChange={(e) => write({ table: e.target.value, ops: data.ops })}
+          >
             {names.map((name) => (
               <option key={name} value={name}>
                 {name}
@@ -1369,6 +1383,28 @@ function DataPanel({ id }: { id: string }) {
             </label>
           ))}
         </div>
+
+        {table && (
+          <div className="field">
+            <span>COLUMNS</span>
+            <LineColumns
+              access={data}
+              table={table}
+              onChange={(columns) =>
+                mutate((draft) => {
+                  const n = draft.notes.find((x) => x.id === id)
+                  if (!n?.data) return
+                  const next = { table: n.data.table, ops: n.data.ops }
+                  n.data = columns ? { ...next, columns } : next
+                })
+              }
+            />
+            <p className="hint">
+              Every box ticked is the whole row. Untick a column and the line names the ones
+              left: <code>{formatData(data)}</code>
+            </p>
+          </div>
+        )}
 
         <div className="field-row">
           <button className="btn sm" onClick={() => moveNote(mutate, select, id, -1)}>

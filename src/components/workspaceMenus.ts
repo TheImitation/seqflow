@@ -148,6 +148,12 @@ export interface ExplorerActions {
   toggleProject: (projectId: string) => void
   setAllExpanded: (expanded: boolean) => void
   switchTo: (projectId: string) => Promise<void> | void
+  /** Ask for a new name. Any project, open or not. */
+  rename: (projectId: string, name: string) => void
+  /** Copy a project and open the copy, as the Project menu's "Duplicate" does. */
+  duplicate: (projectId: string) => Promise<void> | void
+  /** Ask before deleting — the action itself is behind a confirmation. */
+  remove: (projectId: string, name: string) => void
   closeExplorer: () => void
 }
 
@@ -258,6 +264,23 @@ export function projectRowMenu(actions: ExplorerActions, facts: ProjectFacts): M
           id: 'copy-name',
           label: 'Copy project name',
           onSelect: () => actions.copy(name, 'project name'),
+        },
+      ],
+    },
+    {
+      items: [
+        { id: 'rename', label: 'Rename…', onSelect: () => actions.rename(projectId, name) },
+        {
+          id: 'duplicate',
+          label: 'Duplicate',
+          hint: 'opens the copy',
+          onSelect: () => void actions.duplicate(projectId),
+        },
+        {
+          id: 'delete',
+          label: 'Delete…',
+          danger: true,
+          onSelect: () => actions.remove(projectId, name),
         },
       ],
     },

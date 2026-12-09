@@ -1,10 +1,12 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { buildExplorerTree, type ExplorerRow } from '../state/explorerTree'
 import { docIdsOf } from '../state/docId'
 import { findPane, paneIds, usePanels } from '../state/panels'
+import { deleteProjectById, duplicateProject, renameProjectById } from '../state/projectActions'
 import { switchToProject } from '../state/switchProject'
 import { useStore } from '../state/store'
 import { ContextMenu } from './ContextMenu'
+import { ConfirmDelete, RenameDialog } from './ProjectDialogs'
 import { useContextMenu } from './useContextMenu'
 import {
   explorerMenu,
@@ -56,6 +58,9 @@ export function Explorer({ onToast }: { onToast: (message: string) => void }) {
   )
 
   const ctx = useContextMenu()
+  /** The project a dialog is open for — renaming or confirming its deletion. */
+  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null)
 
   /** Open a file, switching project first when it belongs to another one. */
   const openDocIn = async (docId: string, inProject: string) => {
@@ -96,6 +101,12 @@ export function Explorer({ onToast }: { onToast: (message: string) => void }) {
       const opened = await switchToProject(id)
       onToast(opened ? `Opened “${opened.name}”` : 'That project could not be read.')
     },
+    rename: (id, name) => setRenaming({ id, name }),
+    duplicate: async (id) => {
+      const copy = await duplicateProject(id)
+      onToast(copy ? `Created “${copy.name}”` : 'That project could not be read.')
+    },
+    remove: (id, name) => setDeleting({ id, name }),
     closeExplorer: toggleExplorer,
   }
 
@@ -194,6 +205,31 @@ export function Explorer({ onToast }: { onToast: (message: string) => void }) {
         )}
       </div>
       {ctx.menu && <ContextMenu menu={ctx.menu} onClose={ctx.close} />}
+
+      {renaming && (
+        <RenameDialog
+          current={renaming.name}
+          onClose={() => setRenaming(null)}
+          onSave={async (name) => {
+            setRenaming(null)
+            const ok = await renameProjectById(renaming.id, name)
+            onToast(ok ? `Renamed to “${name}”` : 'That project could not be read.')
+          }}
+        />
+      )}
+
+      {deleting && (
+        <ConfirmDelete
+          project={deleting}
+          isCurrent={deleting.id === projectId}
+          onCancel={() => setDeleting(null)}
+          onConfirm={async () => {
+            setDeleting(null)
+            await deleteProjectById(deleting.id)
+            onToast(`Deleted “${deleting.name}”`)
+          }}
+        />
+      )}
     </section>
   )
 }

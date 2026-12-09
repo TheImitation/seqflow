@@ -12,6 +12,7 @@ import {
   noteMenu,
   participantMenu,
   tableMenu,
+  viewSection,
   type MenuDeps,
 } from './menus'
 import type { MenuItem, MenuSection } from './useContextMenu'
@@ -422,6 +423,25 @@ describe('canvas menu', () => {
     const h = harness()
     const menu = canvasMenu(h.deps, [{ label: 'View', items: [{ id: 'fit', label: 'Fit' }] }])
     expect(menu.at(-1)!.label).toBe('View')
+  })
+})
+
+describe('view section', () => {
+  const zoom = { isFit: true, setFit: vi.fn(), reset: vi.fn(), zoomIn: vi.fn(), zoomOut: vi.fn() }
+
+  it('has no notes toggle without a notes arg', () => {
+    const section = viewSection(zoom)
+    expect(section.items.find((i) => i.id === 'notes')).toBeUndefined()
+  })
+
+  it('adds a checked notes toggle that calls back through', () => {
+    const toggle = vi.fn()
+    const section = viewSection(zoom, { shown: true, toggle })
+    const item = section.items.find((i) => i.id === 'notes')!
+    expect(item.label).toBe('Show notes')
+    expect(item.checked).toBe(true)
+    item.onSelect!()
+    expect(toggle).toHaveBeenCalledOnce()
   })
 })
 

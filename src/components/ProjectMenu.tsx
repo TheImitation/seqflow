@@ -1,32 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  deleteProject,
-  listProjects,
-  loadProject,
-  makeProject,
-  saveProject,
-  setCurrentProjectId,
-  uniqueProjectName,
-  type ProjectSummary,
-} from '../persist/db'
-import { usePanels } from '../state/panels'
-import { saveCurrent, writeProject } from '../state/saveCurrent'
+import { listProjects, type ProjectSummary } from '../persist/db'
+import { createProject, deleteProjectById, renameProjectById } from '../state/projectActions'
 import { switchToProject } from '../state/switchProject'
 import { useStore } from '../state/store'
 import { defaultDsl } from '../templates/patterns'
-import { useDismiss } from './useDismiss'
+import { ConfirmDelete, RenameDialog } from './ProjectDialogs'
 
 /**
- * Projects live in IndexedDB; this is the only place that creates, switches or
- * removes them. Switching always flushes the open project first, because
- * autosave is debounced and the last few keystrokes may not have landed yet.
+ * Projects live in IndexedDB. The toolbar's way in to switching, creating,
+ * renaming and deleting them; the sequences themselves are in
+ * `state/projectActions.ts` and `state/switchProject.ts`, shared with the
+ * explorer. Each flushes the open project first, because autosave is debounced
+ * and the last few keystrokes may not have landed yet.
  */
 export function ProjectMenu({ onToast }: { onToast: (m: string) => void }) {
   const projects = useStore((s) => s.projects)
   const projectId = useStore((s) => s.projectId)
   const projectName = useStore((s) => s.projectName)
   const text = useStore((s) => s.text)
-  const openProject = useStore((s) => s.openProject)
   const setProjects = useStore((s) => s.setProjects)
   const renameProject = useStore((s) => s.renameProject)
 
@@ -45,9 +36,6 @@ export function ProjectMenu({ onToast }: { onToast: (m: string) => void }) {
   }, [open])
 
   const refresh = async () => setProjects(await listProjects())
-
-  /** Write the open project synchronously, ahead of any switch. */
-  const flush = saveCurrent
 
   const switchTo = async (id: string) => {
     if (id === projectId) {
@@ -69,43 +57,15 @@ export function ProjectMenu({ onToast }: { onToast: (m: string) => void }) {
   }
 
   const create = async (dsl: string, baseName: string) => {
-    await flush()
-    const all = await listProjects()
-    const project = makeProject(uniqueProjectName(all, baseName), dsl)
-    await saveProject(project)
-    await setCurrentProjectId(project.id)
-    openProject(project)
-    usePanels.getState().rebaseTo(project.id)
-    await refresh()
+    const created = await createProject(dsl, baseName)
     setOpen(false)
-    onToast(`Created “${project.name}”`)
+    onToast(`Created “${created.name}”`)
   }
 
   const remove = async (target: ProjectSummary) => {
-    await deleteProject(target.id)
-    const all = await listProjects()
-    setProjects(all)
     setConfirmDelete(null)
     setOpen(false)
-
-    if (target.id !== projectId) {
-      onToast(`Deleted “${target.name}”`)
-      return
-    }
-    // Deleting the open one has to leave something open.
-    const next = all[0] ? await loadProject(all[0].id) : null
-    if (next) {
-      openProject(next)
-      usePanels.getState().rebaseTo(next.id)
-      await setCurrentProjectId(next.id)
-    } else {
-      const fresh = makeProject('Untitled', defaultDsl())
-      await saveProject(fresh)
-      await setCurrentProjectId(fresh.id)
-      openProject(fresh)
-      usePanels.getState().rebaseTo(fresh.id)
-      setProjects(await listProjects())
-    }
+    await deleteProjectById(target.id)
     onToast(`Deleted “${target.name}”`)
   }
 
@@ -176,9 +136,8 @@ export function ProjectMenu({ onToast }: { onToast: (m: string) => void }) {
           current={projectName}
           onClose={() => setRenaming(false)}
           onSave={async (name) => {
-            renameProject(name)
-            if (projectId) await writeProject(projectId, name, text)
-            await refresh()
+            if (projectId) await renameProjectById(projectId, name)
+            else renameProject(name)
             setRenaming(false)
             onToast(`Renamed to “${name}”`)
           }}
@@ -193,103 +152,6 @@ export function ProjectMenu({ onToast }: { onToast: (m: string) => void }) {
           onConfirm={() => void remove(confirmDelete)}
         />
       )}
-    </div>
-  )
-}
-
-/* ---------------------------------------------------------------- dialogs */
-
-function RenameDialog({
-  current,
-  onClose,
-  onSave,
-}: {
-  current: string
-  onClose: () => void
-  onSave: (name: string) => void
-}) {
-  useDismiss(onClose)
-  const [name, setName] = useState(current)
-  const trimmed = name.trim()
-
-  return (
-    <div className="overlay" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" style={{ maxWidth: 420 }} role="dialog" aria-label="Rename project">
-        <header>
-          <h2>Rename project</h2>
-        </header>
-        <div className="body">
-          <label className="field">
-            <span>NAME</span>
-            {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
-            <input
-              autoFocus
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && trimmed) onSave(trimmed)
-              }}
-            />
-          </label>
-        </div>
-        <footer>
-          <span className="spacer" />
-          <button className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="btn primary" disabled={!trimmed} onClick={() => onSave(trimmed)}>
-            Rename
-          </button>
-        </footer>
-      </div>
-    </div>
-  )
-}
-
-function ConfirmDelete({
-  project,
-  isCurrent,
-  onCancel,
-  onConfirm,
-}: {
-  project: ProjectSummary
-  isCurrent: boolean
-  onCancel: () => void
-  onConfirm: () => void
-}) {
-  useDismiss(onCancel)
-
-  return (
-    <div className="overlay" onPointerDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="modal" style={{ maxWidth: 440 }} role="alertdialog" aria-label="Delete project">
-        <header>
-          <h2>Delete “{project.name}”?</h2>
-        </header>
-        <div className="body">
-          <p className="hint">
-            This removes it from browser storage and cannot be undone. Export it first if
-            you want a copy.
-            {isCurrent && (
-              <>
-                <br />
-                <br />
-                It is the project you have open, so another one will be opened in its
-                place.
-              </>
-            )}
-          </p>
-        </div>
-        <footer>
-          <span className="spacer" />
-          <button className="btn" onClick={onCancel}>
-            Cancel
-          </button>
-          <button className="btn danger-solid" onClick={onConfirm}>
-            Delete
-          </button>
-        </footer>
-      </div>
     </div>
   )
 }

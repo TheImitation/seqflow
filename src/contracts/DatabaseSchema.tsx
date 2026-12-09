@@ -1,5 +1,5 @@
 import type { DatabaseTable, DataModelField } from '../dsl/ast'
-import { tablesForParticipant } from '../dsl/schema'
+import { columnTypeLabel, tablesForParticipant } from '../dsl/schema'
 import { useStore } from '../state/store'
 
 /**
@@ -115,7 +115,7 @@ function ColumnRow({
           <code>{column.name}</code>
           {column.required && <span className="hint"> *</span>}
         </td>
-        <td>{typeLabel(column)}</td>
+        <td>{columnTypeLabel(column)}</td>
         <td className="req">{isPk ? 'PK' : isFk ? 'FK' : ''}</td>
       </tr>
       {column.children?.length ? (
@@ -129,8 +129,3 @@ function ColumnRow({
   )
 }
 
-function typeLabel(f: DataModelField): string {
-  if (f.type === 'enum') return `enum(${(f.enumValues ?? []).join('|')})`
-  if (f.type === 'vector') return `vector(${f.example})`
-  return f.type
-}

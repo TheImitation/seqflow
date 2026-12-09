@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { inferArchitecture } from './architecture'
-import { dataProse, deriveAccess, opLetters, parseDataBody } from './crud'
+import { dataProse, deriveAccess, opLetters, parseDataBody, touchText, touchesColumn } from './crud'
+import type { CrudOp } from './ast'
 import { cloneDoc, removeParticipant } from './edit'
 import { parse } from './parser'
 import { serialize } from './serializer'
@@ -230,5 +231,138 @@ describe('the Data access report section', () => {
       sections: ['access'],
     }).blocks
     expect(section.map((b) => b.kind)).toEqual(['heading', 'callout'])
+  })
+})
+
+describe('Data line columns', () => {
+  const COLS = `sequenceDiagram
+  participant Svc : service
+  participant RDS : aws:rds
+  Svc->>RDS: (1) Claim @Claim
+  RDS-->>Svc: Claimed
+  Data applicants: read (application_id, attempts), update (status, attempts)
+  Data configs: read (params.ngram_min)
+  Svc->>RDS: (2) Complete @Complete
+  Data applicants: update (completed_at)
+  Data applicants: update
+
+contract Claim {
+  transport: generic-async
+  responses:
+    200 Claimed
+}
+
+contract Complete {
+  transport: generic-async
+  responses:
+    200 Done
+}
+
+table applicants @RDS {
+  application_id: string required
+  status: enum[ready,analysing,complete] required
+  attempts: int required
+  completed_at: date
+  primaryKey: application_id
+}
+
+table configs @RDS {
+  config_id: int required
+  params: object {
+    ngram_min: int
+  }
+}
+`
+
+  it('parses per-operation column lists, dotted names included, and round-trips', () => {
+    const { doc, errors, warnings } = parse(COLS)
+    expect({ errors, warnings }).toEqual({ errors: [], warnings: [] })
+    expect(doc.notes.find((n) => n.data?.table === 'applicants')!.data).toEqual({
+      table: 'applicants',
+      ops: ['read', 'update'],
+      columns: { read: ['application_id', 'attempts'], update: ['status', 'attempts'] },
+    })
+    const once = serialize(doc)
+    expect(once).toContain(
+      'Data applicants: read (application_id, attempts), update (status, attempts)',
+    )
+    expect(serialize(parse(once).doc)).toBe(once)
+  })
+
+  it('lets a bare operation mean the whole row, even beside a list for it', () => {
+    expect(parseDataBody('t', 'update (a), update')).toEqual({ table: 't', ops: ['update'] })
+    expect(parseDataBody('t', 'upsert (a, b)')?.columns).toEqual({
+      create: ['a', 'b'],
+      update: ['a', 'b'],
+    })
+  })
+
+  it('refuses an empty or malformed column list', () => {
+    expect(parseDataBody('t', 'read ()')).toBeUndefined()
+    expect(parseDataBody('t', 'read (a b!)')).toBeUndefined()
+    expect(parseDataBody('t', 'read (a')).toBeUndefined()
+  })
+
+  it('warns about a column the table lacks, and about columns on a delete', () => {
+    const { warnings } = parse(
+      COLS.replace('read (params.ngram_min)', 'read (params.ngram_max), delete (config_id)'),
+    )
+    expect(warnings.map((w) => w.message)).toEqual([
+      'Data line for "configs" lists columns for delete, which removes the whole row.',
+      'Data line names "configs.params.ngram_max", but "configs" has no column "params.ngram_max".',
+    ])
+  })
+
+  it('merges an operation across its lines, a whole row winning over a list', () => {
+    const matrix = deriveAccess(parse(COLS).doc)
+    const [claim, complete] = matrix.operations
+    expect(touchText(claim.columns.get('applicants')!)).toBe(
+      'read (application_id, attempts), update (status, attempts)',
+    )
+    expect(complete.columns.get('applicants')).toEqual({ update: 'row' })
+  })
+
+  it('builds the makeshift schema: each declared column and who touches it', () => {
+    const matrix = deriveAccess(parse(COLS).doc)
+    const applicants = matrix.tables.find((t) => t.table === 'applicants')!
+    const who = (column: string, op: CrudOp) =>
+      applicants.columns
+        .find((c) => c.column.name === column)!
+        .by[op].map((o) => o.message?.contractRef)
+    expect(who('attempts', 'read')).toEqual(['Claim'])
+    expect(who('status', 'read')).toEqual([])
+    // The bare `update` under step 2 is the whole row, so it reaches every column.
+    expect(who('application_id', 'update')).toEqual(['Complete'])
+    expect(who('status', 'update')).toEqual(['Claim', 'Complete'])
+    const configs = matrix.tables.find((t) => t.table === 'configs')!
+    expect(configs.columns.find((c) => c.column.name === 'params')!.by.read).toHaveLength(1)
+    expect(configs.columns.find((c) => c.column.name === 'config_id')!.by.read).toHaveLength(0)
+    expect(touchesColumn(matrix.operations[0].columns.get('configs'), 'params')).toEqual(['read'])
+  })
+
+  it('lists the columns in the report, by operation and by column', () => {
+    const doc = parse(COLS).doc
+    const blocks = buildReport({
+      doc,
+      arch: inferArchitecture(doc),
+      projectName: 'T',
+      generatedAt: new Date(),
+      sections: ['access'],
+    }).blocks
+    const tables = blocks.filter((b): b is Extract<ReportBlock, { kind: 'table' }> => b.kind === 'table')
+    expect(tables[0].rows[0][3]).toBe(
+      'applicants (read (application_id, attempts), update (status, attempts)); configs (read (params.ngram_min))',
+    )
+    expect(blocks.some((b) => b.kind === 'heading' && b.text === 'By column')).toBe(true)
+    const applicants = tables.find((t) => t.rows.some((r) => r[0] === 'completed_at'))!
+    expect(applicants.head).toEqual(['Column', 'Type', 'Create', 'Read', 'Update', 'Delete'])
+    expect(applicants.rows.find((r) => r[0] === 'attempts')).toEqual([
+      'attempts',
+      'int',
+      '—',
+      'Claim',
+      'Claim, Complete',
+      '—',
+    ])
   })
 })

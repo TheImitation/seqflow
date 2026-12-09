@@ -272,7 +272,7 @@ export type CrudOp = (typeof CRUD_OPS)[number]
  * What a `Data` line says about one table at its point in the sequence:
  *
  *   Data matches: create
- *   Data applicants: read, update
+ *   Data applicants: read (application_id, attempts), update (status, claimed_at)
  *
  * It names the operation's effect, not a state — a step can read a table
  * without changing what it holds, which no `State` line can say.
@@ -281,6 +281,12 @@ export interface DataAccess {
   table: string
   /** Never empty, never repeated, always in `CRUD_OPS` order. */
   ops: CrudOp[]
+  /**
+   * The columns an operation names, when it names them: `update (status)`.
+   * An op in `ops` with no entry here touches the whole row — what a plain
+   * `create` or `delete` means. A dotted name reaches into an object column.
+   */
+  columns?: Partial<Record<CrudOp, string[]>>
 }
 
 /**

@@ -1,4 +1,4 @@
-import type { DatabaseTable, SequenceDoc } from './ast'
+import type { DataModelField, DatabaseTable, SequenceDoc } from './ast'
 
 /**
  * Every `table` names the participant it belongs to explicitly (`@RDS`), so
@@ -48,4 +48,11 @@ export function inferSchemaGraph(doc: SequenceDoc): SchemaGraph {
     }
   }
   return { nodes: doc.tables, edges }
+}
+
+/** A column's type as the schema views print it: `enum(a|b)`, `vector(1024)`. */
+export function columnTypeLabel(f: DataModelField): string {
+  if (f.type === 'enum') return `enum(${(f.enumValues ?? []).join('|')})`
+  if (f.type === 'vector') return `vector(${f.example})`
+  return f.type
 }

@@ -327,7 +327,15 @@ function recordDataItem(deps: MenuDeps, message: Message) {
                   const n = d.notes.find((x) => x.id === existing.id)
                   if (!n?.data) return
                   if (!next.size) removeNote(d, n.id)
-                  else n.data = { table: n.data.table, ops: CRUD_OPS.filter((x) => next.has(x)) }
+                  else {
+                    const ops = CRUD_OPS.filter((x) => next.has(x))
+                    const columns = Object.fromEntries(
+                      Object.entries(n.data.columns ?? {}).filter(([x]) => next.has(x as typeof op)),
+                    )
+                    n.data = Object.keys(columns).length
+                      ? { table: n.data.table, ops, columns }
+                      : { table: n.data.table, ops }
+                  }
                 },
                 () => select(next.size ? { type: 'note', id: existing.id } : null),
               )
@@ -356,8 +364,8 @@ function recordDataItem(deps: MenuDeps, message: Message) {
 
 /**
  * Turn one operation on or off on an existing `Data` line, from the line's own
- * menu. The same rule as the toggle in `recordDataItem`: the last one off
- * removes the line.
+ * menu. The same rules as the toggle in `recordDataItem`: the last one off
+ * removes the line, and column lists for an operation that is gone go with it.
  */
 function toggleDataOp(deps: MenuDeps, noteId: string, op: CrudOp): void {
   const note = deps.doc.notes.find((n) => n.id === noteId)
@@ -370,7 +378,15 @@ function toggleDataOp(deps: MenuDeps, noteId: string, op: CrudOp): void {
       const n = d.notes.find((x) => x.id === noteId)
       if (!n?.data) return
       if (!next.size) removeNote(d, n.id)
-      else n.data = { table: n.data.table, ops: CRUD_OPS.filter((x) => next.has(x)) }
+      else {
+        const ops = CRUD_OPS.filter((x) => next.has(x))
+        const columns = Object.fromEntries(
+          Object.entries(n.data.columns ?? {}).filter(([x]) => next.has(x as CrudOp)),
+        )
+        n.data = Object.keys(columns).length
+          ? { table: n.data.table, ops, columns }
+          : { table: n.data.table, ops }
+      }
     },
     () => deps.select(next.size ? { type: 'note', id: noteId } : null),
   )
@@ -937,13 +953,17 @@ function addParticipantOfKind(doc: SequenceDoc, kind: ParticipantKind): string {
 }
 
 /** Shared by both canvases: the zoom items on an empty-space right-click. */
-export function viewSection(zoom: {
-  isFit: boolean
-  setFit: () => void
-  reset: () => void
-  zoomIn: () => void
-  zoomOut: () => void
-}): MenuSection {
+export function viewSection(
+  zoom: {
+    isFit: boolean
+    setFit: () => void
+    reset: () => void
+    zoomIn: () => void
+    zoomOut: () => void
+  },
+  /** Sequence-only: the notes-visibility toggle. */
+  notes?: { shown: boolean; toggle: () => void },
+): MenuSection {
   return {
     label: 'View',
     items: [
@@ -951,6 +971,9 @@ export function viewSection(zoom: {
       { id: 'actual', label: 'Actual size', onSelect: zoom.reset },
       { id: 'in', label: 'Zoom in', onSelect: zoom.zoomIn },
       { id: 'out', label: 'Zoom out', onSelect: zoom.zoomOut },
+      ...(notes
+        ? [{ id: 'notes', label: 'Show notes', checked: notes.shown, onSelect: notes.toggle }]
+        : []),
     ],
   }
 }
